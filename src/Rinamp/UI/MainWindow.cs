@@ -200,8 +200,6 @@ public sealed class MainWindow : SkinForm
 
     public void TrackChanged()
     {
-        var cur = App.Pl.CurrentItem;
-        Text = cur == null ? "Rinamp" : $"{App.Pl.Current + 1}. {cur.Display} - Rinamp";   // taskbar and Alt+Tab
         _marqueeOffset = 0;
         Invalidate();
     }

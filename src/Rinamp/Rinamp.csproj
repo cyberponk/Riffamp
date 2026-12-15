@@ -10,6 +10,7 @@
     <RootNamespace>Rinamp</RootNamespace>
     <Version>0.1.0</Version>
     <Product>Rinamp</Product>
+    <ApplicationIcon>Rinamp.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationVisualStyles>true</ApplicationVisualStyles>
 
@@ -37,6 +38,7 @@
   <ItemGroup>
     <!-- The default skin is built in, so the app always has every bitmap it needs -->
     <EmbeddedResource Include="Skins\Classic.wsz" LogicalName="Rinamp.Default.wsz" />
+    <EmbeddedResource Include="Rinamp.ico" LogicalName="Rinamp.ico" />
     <None Update="Skins\*.wsz" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Skins\CREDITS.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

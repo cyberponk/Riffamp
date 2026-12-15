@@ -28,11 +28,21 @@ public abstract class SkinForm : Form
         AllowDrop = true;
         Text = "Rinamp";
         BackColor = Color.Black;
+        Icon = AppIcon;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.Opaque |
                  ControlStyles.OptimizedDoubleBuffer, true);
     }
 
     protected int S => App.Scale;
+
+    /// <summary>The app icon, shared by every window (taskbar, Alt+Tab).</summary>
+    public static Icon AppIcon { get; } = LoadIcon();
+
+    static Icon LoadIcon()
+    {
+        using var s = typeof(SkinForm).Assembly.GetManifestResourceStream("Rinamp.ico");
+        return s != null ? new Icon(s) : SystemIcons.Application;
+    }
 
     public void SetLogicalSize(int w, int h)
     {
