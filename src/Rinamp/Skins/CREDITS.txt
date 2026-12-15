@@ -1,0 +1,8 @@
+Skins that come with Rinamp
+
+Classic, Classic Amber, Classic Cherry, Classic Emerald
+  MIT License:
+  Copyright (c) 2025 Ted Steen
+  Copyright (c) 2026 fdeox
+
+Put more .wsz skins in %APPDATA%\Rinamp\Skins (main menu > Skins > Open skins folder).
