@@ -19,8 +19,7 @@ public sealed class LibraryWindow : SkinForm
     static readonly Color Black = Color.Black;
     static readonly Color TreeHover = C("#1a1d33"), SelBg = C("#0000c6"), Green = C("#00f800");
     static readonly Color Grey = C("#a8abbe"), GreyHover = C("#e6e8f2"), Dim = C("#7a7e9c"), RootLine = C("#2a2d45"), Red = C("#ff2a2a");
-    static readonly Color Btn1 = C("#c4c7d6"), Btn2 = C("#8c90a8"), BtnLo = C("#3b3e52"), BtnHi = C("#eeeeff"), BtnBorder = C("#1c1e2c"), Ico = C("#232538");
-    static readonly Color HeadText = C("#e6e8ff"), SubText = C("#9aa0c4"), ScrollThumb = Grey, ScrollTrack = C("#2a2b3d");
+    static readonly Color HeadText = C("#e6e8ff"), SubText = C("#9aa0c4");
     static Color C(string hex) => ColorTranslator.FromHtml(hex);
 
     // ---- columns
@@ -567,34 +566,55 @@ public sealed class LibraryWindow : SkinForm
     const TextFormatFlags Flags = TextFormatFlags.PreserveGraphicsClipping | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis;
     const TextFormatFlags ArrowFlags = TextFormatFlags.PreserveGraphicsClipping | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding;
 
-    /// <summary>A Soranix button: grey-lavender gradient, dark border, light inner edge top-left, dark bottom-right.</summary>
+    /// <summary>
+    /// A button as Soranix draws it with a skin: flat, in the list header's colour, a divider-coloured
+    /// border; lighter while pressed. Text that can't be read on it switches to one that can.
+    /// </summary>
     void DrawButton(Graphics g, Rectangle r, string text, bool pressed, Font? font = null)
     {
-        var (c1, c2) = pressed ? (Btn2, Btn1) : (Btn1, Btn2);
-        using (var lg = new System.Drawing.Drawing2D.LinearGradientBrush(r, c1, c2, 90f)) g.FillRectangle(lg, r);
-        using (var p = new Pen(BtnBorder)) g.DrawRectangle(p, r.X, r.Y, r.Width - 1, r.Height - 1);
-        if (!pressed)
-        {
-            using var hi = new Pen(BtnHi);
-            using var lo = new Pen(BtnLo);
-            g.DrawLine(hi, r.X + 1, r.Y + 1, r.Right - 2, r.Y + 1);
-            g.DrawLine(hi, r.X + 1, r.Y + 1, r.X + 1, r.Bottom - 2);
-            g.DrawLine(lo, r.X + 1, r.Bottom - 2, r.Right - 2, r.Bottom - 2);
-            g.DrawLine(lo, r.Right - 2, r.Y + 1, r.Right - 2, r.Bottom - 2);
-        }
+        var c = App.Skin.Gen;
+        using (var b = new SolidBrush(pressed ? Lighter(c.HeadBg, 1.3) : c.HeadBg)) g.FillRectangle(b, r);
+        using (var p = new Pen(c.Divider)) g.DrawRectangle(p, r.X, r.Y, r.Width - 1, r.Height - 1);
         var tr = pressed ? new Rectangle(r.X + 1, r.Y + 1, r.Width, r.Height) : r;
-        TextRenderer.DrawText(g, text, font ?? _smallBold, tr, Ico, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+        TextRenderer.DrawText(g, text, font ?? _smallBold, tr, ButtonText(c), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
     }
+
+    /// <summary>Soranix's rule: the skin's button text, unless it can't be read on the header colour.</summary>
+    static Color ButtonText(GenColors c)
+    {
+        if (Contrast(c.ButtonText, c.HeadBg) >= 3) return c.ButtonText;
+        foreach (var t in new[] { c.HeadText, Color.White, Color.Black })
+            if (Contrast(t, c.HeadBg) >= 4.5) return t;
+        return c.HeadText;
+    }
+
+    static double Contrast(Color a, Color b)
+    {
+        static double Lum(Color c)
+        {
+            static double Ch(int v) { double x = v / 255.0; return x <= 0.03928 ? x / 12.92 : Math.Pow((x + 0.055) / 1.055, 2.4); }
+            return 0.2126 * Ch(c.R) + 0.7152 * Ch(c.G) + 0.0722 * Ch(c.B);
+        }
+        double x = Lum(a), y = Lum(b);
+        return (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05);
+    }
+
+    static Color Lighter(Color c, double f) =>
+        Color.FromArgb(Math.Min(255, (int)(c.R * f) + 8), Math.Min(255, (int)(c.G * f) + 8), Math.Min(255, (int)(c.B * f) + 8));
 
     void DrawScroll(Graphics g, Rectangle r, int top, int visible, int count)
     {
-        using var bg = new SolidBrush(ScrollTrack);
-        using var fg = new SolidBrush(ScrollThumb);
+        var c = App.Skin.Gen;
+        using var bg = new SolidBrush(c.ScrollBg);
         g.FillRectangle(bg, r);
         if (count <= visible) return;
         int h = Math.Max(16 * S, r.Height * visible / count);
         int y = r.Y + (int)((long)(r.Height - h) * top / Math.Max(1, count - visible));
-        g.FillRectangle(fg, r.X + 2 * S, y, r.Width - 4 * S, h);
+        var thumb = new Rectangle(r.X + 1 * S, y, r.Width - 2 * S, h);
+        // skins that draw their thumb from pictures give it the track's colour: then it is drawn like a button
+        bool plain = Contrast(c.ScrollFg, c.ScrollBg) < 1.4;
+        using (var fg = new SolidBrush(plain ? c.HeadBg : c.ScrollFg)) g.FillRectangle(fg, thumb);
+        if (plain) using (var p = new Pen(c.Divider)) g.DrawRectangle(p, thumb.X, thumb.Y, thumb.Width - 1, thumb.Height - 1);
     }
 
     string SortLabel() => (_key.Kind is ViewKind.Queue or ViewKind.Playlist ? "List order" : _sort switch
@@ -685,18 +705,18 @@ public sealed class LibraryWindow : SkinForm
         // ---- the list
         g.FillRectangle(black, _grid);
         var cols = ColumnX();
-        using (var lg = new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(_gridHeader.X, _gridHeader.Y - 1, _gridHeader.Width, _gridHeader.Height + 2), Btn1, Btn2, 90f))
-            g.FillRectangle(lg, _gridHeader);
+        var gen = App.Skin.Gen;
+        using (var hb = new SolidBrush(gen.HeadBg)) g.FillRectangle(hb, _gridHeader);
         g.SetClip(new Rectangle(_gridHeader.X, _gridHeader.Y, _gridHeader.Width, _grid.Bottom - _gridHeader.Y));
         bool ownOrder = _key.Kind is ViewKind.Queue or ViewKind.Playlist;
-        using (var line = new Pen(Black))
+        using (var line = new Pen(gen.Divider))
         {
             foreach (var (def, x, w) in cols)
             {
                 var hr = new Rectangle(x, _gridHeader.Y, w, _gridHeader.Height);
                 bool sorted = !ownOrder && _sort != SortBy.Default && _sort == def.Sort;
                 var head = def.Head + (sorted ? (_desc ? " ▾" : " ▴") : "");
-                TextRenderer.DrawText(g, head, _smallBold, Inset(hr, 5 * s), Ico, Flags | (def.Right ? TextFormatFlags.Right : 0));
+                TextRenderer.DrawText(g, head, _smallBold, Inset(hr, 5 * s), gen.HeadText, Flags | (def.Right ? TextFormatFlags.Right : 0));
                 g.DrawLine(line, hr.Right - 1, hr.Y, hr.Right - 1, hr.Bottom - 1);
             }
             g.DrawLine(line, _gridHeader.X, _gridHeader.Bottom - 1, _gridHeader.Right, _gridHeader.Bottom - 1);
@@ -749,9 +769,9 @@ public sealed class LibraryWindow : SkinForm
             using var p = new Pen(C("#33ff33"), 2 * s);
             g.DrawLine(p, ix, _gridHeader.Y, ix, _gridHeader.Bottom + RowH);
             var hr = new Rectangle(_dragX - Math.Min(cols[_dragCol].w, 160 * s) / 2, _gridHeader.Y, Math.Min(cols[_dragCol].w, 160 * s), _gridHeader.Height);
-            using var ghost = new SolidBrush(Color.FromArgb(170, Btn1));
+            using var ghost = new SolidBrush(Color.FromArgb(200, Lighter(gen.HeadBg, 1.3)));
             g.FillRectangle(ghost, hr);
-            TextRenderer.DrawText(g, cols[_dragCol].def.Head, _smallBold, Inset(hr, 5 * s), Ico, Flags);
+            TextRenderer.DrawText(g, cols[_dragCol].def.Head, _smallBold, Inset(hr, 5 * s), gen.HeadText, Flags);
         }
         g.Clip = clip;
         DrawScroll(g, _gridScroll, _top, VisibleRows, _view.Count);

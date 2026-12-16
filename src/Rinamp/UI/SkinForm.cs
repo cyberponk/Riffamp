@@ -168,6 +168,21 @@ public abstract class SkinForm : Form
     /// <summary>After the user zoomed the window with its grip.</summary>
     protected virtual void OnZoomChanged() { }
 
+    // the ridges of the size grip in gen.bmp's bottom-right corner (x 112-118, y 58-64), as the library shows it
+    static readonly (int x, int y)[] GripRidges =
+    {
+        (118, 58), (117, 59), (118, 59), (116, 60), (117, 60), (118, 60), (115, 61), (116, 61), (117, 61), (118, 61),
+        (114, 62), (115, 62), (116, 62), (117, 62), (118, 62), (113, 63), (114, 63), (115, 63), (116, 63), (117, 63), (118, 63),
+        (112, 64), (113, 64), (114, 64), (115, 64), (116, 64), (117, 64), (118, 64),
+    };
+
+    /// <summary>The library's size grip, in the skin's own colours, on the corner that zooms the window.</summary>
+    void DrawGrip(Graphics g)
+    {
+        int x0 = LW - 11 - 112, y0 = LH - 11 - 58;   // inside the frame's edge lines
+        foreach (var (x, y) in GripRidges) App.Skin.Draw(g, "gen", x, y, 1, 1, x0 + x, y0 + y);
+    }
+
     protected abstract void Render(Graphics g);
     protected virtual void RenderOverlay(Graphics g, int scale) { }
 
@@ -179,6 +194,7 @@ public abstract class SkinForm : Form
             g.InterpolationMode = InterpolationMode.NearestNeighbor;
             g.PixelOffsetMode = PixelOffsetMode.Half;
             Render(g);
+            if (Zoomable) DrawGrip(g);
         }
         var eg = e.Graphics;
         eg.InterpolationMode = InterpolationMode.NearestNeighbor;
