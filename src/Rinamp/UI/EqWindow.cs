@@ -5,6 +5,9 @@ namespace Rinamp.UI;
 /// <summary>The 10-band equalizer window (eqmain.bmp).</summary>
 public sealed class EqWindow : SkinForm
 {
+    protected override bool Zoomable => true;
+    protected override void OnZoomChanged() => App.S.EqZoom = CustomZoom;
+
     static readonly Rectangle CloseRect = new(264, 3, 9, 9);
     static readonly Rectangle OnRect = new(14, 18, 26, 12);
     static readonly Rectangle AutoRect = new(40, 18, 32, 12);
@@ -159,7 +162,7 @@ public sealed class EqWindow : SkinForm
         m.Items.Add(new ToolStripSeparator());
         m.Items.Add("Reset preamp", null, (_, _) => App.SetEq(0, 0));
         m.Closed += (_, _) => BeginInvoke(m.Dispose);
-        m.Show(PointToScreen(new Point(PresetsRect.X * S, PresetsRect.Bottom * S)));
+        m.Show(ToScreenL(PresetsRect.X, PresetsRect.Bottom));
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)

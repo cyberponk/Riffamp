@@ -1,5 +1,6 @@
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
 
 namespace Rinamp.UI;
 
@@ -11,8 +12,9 @@ namespace Rinamp.UI;
 public abstract class SkinForm : Form
 {
     protected readonly App App;
-    Bitmap? _buffer;
-    bool _moving;
+    Bitmap? _buffer, _mid;
+    bool _moving, _sizing;
+    double _zoom;   // 0 = follow the app's scale
 
     public int LW { get; private set; }   // size in skin pixels
     public int LH { get; private set; }
@@ -35,6 +37,15 @@ public abstract class SkinForm : Form
 
     protected int S => App.Scale;
 
+    /// <summary>Screen pixels per skin pixel. Free (not whole) for windows that can be zoomed with their grip.</summary>
+    public double Zoom => _zoom > 0 ? _zoom : S;
+
+    /// <summary>The zoom chosen with the grip, 0 when the window follows the app's scale.</summary>
+    public double CustomZoom => _zoom;
+
+    /// <summary>True for windows resized by zooming (main, equalizer): the grip keeps the shape.</summary>
+    protected virtual bool Zoomable => false;
+
     /// <summary>The app icon, shared by every window (taskbar, Alt+Tab).</summary>
     public static Icon AppIcon { get; } = LoadIcon();
 
@@ -47,7 +58,7 @@ public abstract class SkinForm : Form
     public void SetLogicalSize(int w, int h)
     {
         LW = w; LH = h;
-        ClientSize = new Size(w * S, h * S);
+        ClientSize = new Size((int)Math.Round(w * Zoom), (int)Math.Round(h * Zoom));
         if (_buffer == null || _buffer.Width != w || _buffer.Height != h)
         {
             _buffer?.Dispose();
@@ -56,7 +67,84 @@ public abstract class SkinForm : Form
         Invalidate();
     }
 
-    public void Rescale() => SetLogicalSize(LW, LH);
+    /// <summary>Back to the app's scale (Size menu, Ctrl+D).</summary>
+    public void Rescale() { _zoom = 0; SetLogicalSize(LW, LH); }
+
+    public void SetZoom(double z)
+    {
+        _zoom = z > 0 ? Math.Clamp(z, 1, MaxZoom()) : 0;
+        if (_zoom > 0 && Math.Abs(_zoom - S) < 0.001) _zoom = 0;
+        SetLogicalSize(LW, LH);
+    }
+
+    double MaxZoom()
+    {
+        var wa = Screen.FromControl(this).WorkingArea;
+        return Math.Max(1, Math.Min(wa.Width / (double)LW, wa.Height / (double)LH));
+    }
+
+    // ---------------------------------------------------------------- zoom grip
+
+    const int WM_NCHITTEST = 0x84, HTBOTTOMRIGHT = 17, WM_SIZING = 0x214, WM_ENTERSIZEMOVE = 0x231, WM_EXITSIZEMOVE = 0x232;
+
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
+
+    /// <summary>Corner that starts a zoom, in skin pixels.</summary>
+    protected virtual int GripSize => 10;
+
+    protected override void WndProc(ref Message m)
+    {
+        if (Zoomable)
+        {
+            switch (m.Msg)
+            {
+                case WM_NCHITTEST:
+                {
+                    base.WndProc(ref m);
+                    long lp = m.LParam.ToInt64();
+                    var p = PointToClient(new Point((short)(lp & 0xFFFF), (short)((lp >> 16) & 0xFFFF)));
+                    int g = (int)(GripSize * Zoom);
+                    if (p.X >= ClientSize.Width - g && p.Y >= ClientSize.Height - g && p.X < ClientSize.Width && p.Y < ClientSize.Height)
+                        m.Result = HTBOTTOMRIGHT;
+                    return;
+                }
+                case WM_ENTERSIZEMOVE:
+                    _sizing = true;
+                    App.Windows.BeginResize(this);
+                    break;
+                case WM_SIZING:
+                {
+                    var rc = Marshal.PtrToStructure<RECT>(m.LParam);
+                    double z = Math.Max((rc.Right - rc.Left) / (double)LW, (rc.Bottom - rc.Top) / (double)LH);
+                    z = Math.Clamp(z, 1, MaxZoom());
+                    double whole = Math.Round(z);
+                    if (Math.Abs(z - whole) * LW < 12) z = whole;   // pull to sharp sizes
+                    rc.Right = rc.Left + (int)Math.Round(LW * z);
+                    rc.Bottom = rc.Top + (int)Math.Round(LH * z);
+                    Marshal.StructureToPtr(rc, m.LParam, false);
+                    _zoom = z;
+                    m.Result = 1;
+                    return;
+                }
+                case WM_EXITSIZEMOVE:
+                    _sizing = false;
+                    App.Windows.EndResize();
+                    if (Math.Abs(_zoom - S) < 0.001) _zoom = 0;
+                    OnZoomChanged();
+                    break;
+            }
+        }
+        base.WndProc(ref m);
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        if (_sizing) { App.Windows.ResizeTo(this); Invalidate(); }
+    }
+
+    /// <summary>After the user zoomed the window with its grip.</summary>
+    protected virtual void OnZoomChanged() { }
 
     protected abstract void Render(Graphics g);
     protected virtual void RenderOverlay(Graphics g, int scale) { }
@@ -74,7 +162,36 @@ public abstract class SkinForm : Form
         eg.InterpolationMode = InterpolationMode.NearestNeighbor;
         eg.PixelOffsetMode = PixelOffsetMode.Half;
         eg.CompositingMode = CompositingMode.SourceCopy;
-        eg.DrawImage(_buffer, new Rectangle(0, 0, LW * S, LH * S), 0, 0, LW, LH, GraphicsUnit.Pixel);
+        var dest = new Rectangle(0, 0, ClientSize.Width, ClientSize.Height);
+        double z = Zoom;
+        if (Math.Abs(z - Math.Round(z)) < 0.001)
+        {
+            _mid?.Dispose(); _mid = null;
+            eg.DrawImage(_buffer, dest, 0, 0, LW, LH, GraphicsUnit.Pixel);
+        }
+        else
+        {
+            // between whole sizes: sharp pixels at the next whole size, then a smooth step down,
+            // so no pixel row comes out thicker than its neighbours
+            int k = (int)Math.Ceiling(z);
+            if (_mid == null || _mid.Width != LW * k || _mid.Height != LH * k)
+            {
+                _mid?.Dispose();
+                _mid = new Bitmap(LW * k, LH * k, PixelFormat.Format32bppPArgb);
+            }
+            using (var gm = Graphics.FromImage(_mid))
+            {
+                gm.InterpolationMode = InterpolationMode.NearestNeighbor;
+                gm.PixelOffsetMode = PixelOffsetMode.Half;
+                gm.CompositingMode = CompositingMode.SourceCopy;
+                gm.DrawImage(_buffer, new Rectangle(0, 0, _mid.Width, _mid.Height), 0, 0, LW, LH, GraphicsUnit.Pixel);
+            }
+            eg.InterpolationMode = InterpolationMode.HighQualityBilinear;
+            eg.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            eg.DrawImage(_mid, dest, 0, 0, _mid.Width, _mid.Height, GraphicsUnit.Pixel);
+            eg.InterpolationMode = InterpolationMode.NearestNeighbor;
+            eg.PixelOffsetMode = PixelOffsetMode.Half;
+        }
         eg.CompositingMode = CompositingMode.SourceOver;
         RenderOverlay(eg, S);
     }
@@ -82,7 +199,7 @@ public abstract class SkinForm : Form
     /// <summary>The window drawn to a bitmap at the given scale (for --render).</summary>
     public Bitmap Snapshot()
     {
-        var bmp = new Bitmap(LW * S, LH * S, PixelFormat.Format32bppArgb);
+        var bmp = new Bitmap(ClientSize.Width, ClientSize.Height, PixelFormat.Format32bppArgb);
         using var g = Graphics.FromImage(bmp);
         using var pe = new PaintEventArgs(g, new Rectangle(0, 0, bmp.Width, bmp.Height));
         OnPaint(pe);
@@ -90,9 +207,17 @@ public abstract class SkinForm : Form
     }
 
     /// <summary>Invalidates a rectangle given in skin pixels.</summary>
-    protected void InvalidateL(Rectangle r) => Invalidate(new Rectangle(r.X * S, r.Y * S, r.Width * S, r.Height * S));
+    protected void InvalidateL(Rectangle r)
+    {
+        double z = Zoom;
+        int x0 = (int)Math.Floor(r.X * z) - 1, y0 = (int)Math.Floor(r.Y * z) - 1;
+        Invalidate(Rectangle.FromLTRB(x0, y0, (int)Math.Ceiling(r.Right * z) + 1, (int)Math.Ceiling(r.Bottom * z) + 1));
+    }
 
-    protected Point ToL(Point p) => new(p.X / S, p.Y / S);
+    protected Point ToL(Point p) => new((int)(p.X / Zoom), (int)(p.Y / Zoom));
+
+    /// <summary>A point in skin pixels, on the screen (to open menus at).</summary>
+    protected Point ToScreenL(int x, int y) => PointToScreen(new Point((int)(x * Zoom), (int)(y * Zoom)));
 
     protected bool IsActive => ActiveForm == this;
 

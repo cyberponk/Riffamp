@@ -41,6 +41,28 @@ public sealed class WindowManager
         foreach (var (w, l) in _group) w.Location = new Point(l.X + dx, l.Y + dy);
     }
 
+    Rectangle _resStart;
+    readonly List<(SkinForm form, Point loc)> _resGroup = new();
+
+    /// <summary>A window starts zooming: the windows docked below it or to its right will follow its edges.</summary>
+    public void BeginResize(SkinForm f)
+    {
+        _resStart = f.Bounds;
+        _resGroup.Clear();
+        foreach (var w in Docked(f)) _resGroup.Add((w, w.Location));
+    }
+
+    public void ResizeTo(SkinForm f)
+    {
+        if (_resGroup.Count == 0) return;
+        var b = f.Bounds;
+        int dx = b.Right - _resStart.Right, dy = b.Bottom - _resStart.Bottom;
+        foreach (var (w, l) in _resGroup)
+            w.Location = new Point(l.X >= _resStart.Right - 1 ? l.X + dx : l.X, l.Y >= _resStart.Bottom - 1 ? l.Y + dy : l.Y);
+    }
+
+    public void EndResize() => _resGroup.Clear();
+
     /// <summary>Every visible window touching <paramref name="root"/>, directly or through another.</summary>
     public List<SkinForm> Docked(SkinForm root)
     {

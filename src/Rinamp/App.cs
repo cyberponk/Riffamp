@@ -67,6 +67,8 @@ public sealed class App : IDisposable
         Windows.Register(LibWin);
         EqWin.Owner = Main;
         LibWin.Owner = Main;
+        if (S.MainZoom > 0) Main.SetZoom(S.MainZoom);
+        if (S.EqZoom > 0) EqWin.SetZoom(S.EqZoom);
         PlaceWindows();
         SetTopMost(S.OnTop);
 
@@ -104,15 +106,14 @@ public sealed class App : IDisposable
     void PlaceWindows()
     {
         var wa = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1280, 720);
-        int s = Scale;
         var main = new Point(S.MainX, S.MainY);
         if (S.MainX == int.MinValue || !OnScreen(main))
-            main = new Point(wa.Left + (wa.Width - 275 * s) / 2, wa.Top + Math.Max(0, (wa.Height - (232 + LibWin.LH) * s) / 2));
+            main = new Point(wa.Left + (wa.Width - Main.Width) / 2, wa.Top + Math.Max(0, (wa.Height - Main.Height - EqWin.Height - LibWin.Height) / 2));
         Main.Location = main;
         var eq = new Point(S.EqX, S.EqY);
-        EqWin.Location = S.EqX == int.MinValue || !OnScreen(eq) ? new Point(main.X, main.Y + 116 * s) : eq;
+        EqWin.Location = S.EqX == int.MinValue || !OnScreen(eq) ? new Point(main.X, main.Y + Main.Height) : eq;
         var lib = new Point(S.LibX, S.LibY);
-        LibWin.Location = S.LibX == int.MinValue || !OnScreen(lib) ? new Point(main.X, main.Y + 232 * s) : lib;
+        LibWin.Location = S.LibX == int.MinValue || !OnScreen(lib) ? new Point(main.X, main.Y + Main.Height + EqWin.Height) : lib;
     }
 
     static bool OnScreen(Point p) => Screen.AllScreens.Any(sc => sc.WorkingArea.Contains(new Point(p.X + 20, p.Y + 5)));
@@ -340,6 +341,7 @@ public sealed class App : IDisposable
         int old = Scale;
         Scale = n;
         S.Scale = n;
+        S.MainZoom = S.EqZoom = 0;
         Windows.Rescale(old, n);
     }
 
@@ -709,6 +711,9 @@ public sealed class App : IDisposable
         Save(LibWin, "library.png");
         LibWin.ShowView(new ViewKey(ViewKind.Albums));
         Save(LibWin, "library-albums.png");
+        Main.SetZoom(2.5);
+        Save(Main, "main-zoom2.5.png");
+        Main.Rescale();
     }
 
     public void Dispose()

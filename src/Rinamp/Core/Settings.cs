@@ -48,6 +48,8 @@ public sealed class Settings
 
     public string? Skin { get; set; }
     public int Scale { get; set; }            // 0 = follow the screen's DPI
+    public double MainZoom { get; set; }      // 0 = follow Scale; else free zoom from the grip
+    public double EqZoom { get; set; }
     public bool TimeRemaining { get; set; }
     public bool OnTop { get; set; }
     public int VisMode { get; set; }

@@ -5,6 +5,9 @@ namespace Rinamp.UI;
 /// <summary>The main player window (275×116 skin pixels), laid out like a classic skin expects.</summary>
 public sealed class MainWindow : SkinForm
 {
+    protected override bool Zoomable => true;
+    protected override void OnZoomChanged() => App.S.MainZoom = CustomZoom;
+
     enum H { None, Menu, Min, Shade, Close, Clutter, Time, Vis, Vol, Bal, Eq, Pl, Pos, Prev, Play, Pause, Stop, Next, Eject, Shuffle, Repeat, About }
 
     static readonly (H hit, Rectangle r)[] Areas =
@@ -280,7 +283,7 @@ public sealed class MainWindow : SkinForm
     {
         switch (h)
         {
-            case H.Menu: App.ShowMainMenu(this, PointToScreen(new Point(6 * S, 12 * S))); break;
+            case H.Menu: App.ShowMainMenu(this, ToScreenL(6, 12)); break;
             case H.Min: WindowState = FormWindowState.Minimized; break;
             case H.Shade: break;                       // shade mode: later
             case H.Close: Close(); break;
