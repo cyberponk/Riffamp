@@ -38,7 +38,7 @@ static class Program
             return 0;
         }
 
-        using var mutex = new Mutex(true, "Rinamp.SingleInstance.v1", out bool first);
+        using var mutex = new Mutex(true, "Rinamp.SingleInstance.v1" + Core.AppPaths.InstanceTag, out bool first);
         if (!first && !Core.Settings.Load().AllowMultiple)
         {
             SingleInstance.Send(args);
@@ -157,7 +157,7 @@ static class Program
 /// <summary>A second Rinamp started with files hands them to the running one and exits.</summary>
 static class SingleInstance
 {
-    const string PipeName = "Rinamp.Pipe.v1";
+    static readonly string PipeName = "Rinamp.Pipe.v1" + Core.AppPaths.InstanceTag;
     public const string ShowCommand = "\u0001show";
 
     public static void Send(string[] args)

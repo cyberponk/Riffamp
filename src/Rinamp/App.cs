@@ -28,7 +28,10 @@ public sealed class App : IDisposable
     readonly Timer? _timer;
     readonly bool _forRender;
     int _failStreak;
-    bool _fadeStop, _stopAfterCurrent;
+    bool _fadeStop, _stopAfterCurrent, _sleepEnd;
+    int _upNextStart, _upNextEnd;
+    DateTime _sleepAt;
+    Timer? _sleepTimer;
     ReplayGain _rg = ReplayGain.None;
     PreferencesWindow? _prefs;
     GlobalKeys? _keys;
@@ -67,6 +70,9 @@ public sealed class App : IDisposable
 
         Library = new MusicLibrary(AppPaths.LibraryFile);
         if (!forRender || args.Length == 0) Library.Load();
+        // the folder list was lost (an old settings file) while the library still has its songs: take it back
+        if (S.LibraryFolders.Count == 0 && Library.Tracks.Count > 0)
+            S.LibraryFolders = Library.Roots.Count > 0 ? Library.Roots.ToList() : Library.InferRoots();
         if (File.Exists(AppPaths.PlaylistFile))
         {
             try { Pl.Add(M3u.Load(AppPaths.PlaylistFile)); } catch { }
@@ -211,6 +217,7 @@ public sealed class App : IDisposable
         var it = Pl.Items[i];
         Pl.CurrentItem = it;
         _fadeStop = false;
+        if (i >= _upNextEnd || i < _upNextStart) _upNextEnd = _upNextStart = 0;   // played past the Up Next songs
         if (!it.TagsLoaded) TagReader.Fill(it);
         _rg = it.IsUrl || S.ReplayGainMode == 0 ? ReplayGain.None : ReplayGain.Read(it.Path);
         Engine.Gain = GainFactor();
@@ -243,6 +250,14 @@ public sealed class App : IDisposable
 
     void OnEnded()
     {
+        if (_sleepEnd)
+        {
+            _sleepEnd = false;
+            Engine.Close();
+            Main.TrackChanged();
+            ShowError("SLEEP TIMER: GOOD NIGHT");
+            return;
+        }
         if (_stopAfterCurrent || S.ManualAdvance)
         {
             // stop here; Play goes on with the next song (manual advance) or this one again (stop after current)
@@ -717,6 +732,7 @@ public sealed class App : IDisposable
 
     public void ShowInFolder(string p)
     {
+        if (Directory.Exists(p)) { Process.Start("explorer.exe", $"\"{p}\""); return; }
         if (File.Exists(p)) Process.Start("explorer.exe", $"/select,\"{p}\"");
     }
 
@@ -757,26 +773,7 @@ public sealed class App : IDisposable
     // ---------------------------------------------------------------- library
 
     /// <summary>The play queue (the playlist) as library tracks, for the library's Now playing view.</summary>
-    public IReadOnlyList<Track> QueueTracks()
-    {
-        var list = new List<Track>(Pl.Count);
-        foreach (var it in Pl.Items)
-        {
-            if (Library.Find(it.Path) is { } t) { list.Add(t); continue; }
-            var d = it.Display;
-            int dash = d.IndexOf(" - ", StringComparison.Ordinal);
-            list.Add(new Track
-            {
-                Dir = it.IsUrl ? "" : Path.GetDirectoryName(it.Path) ?? "",
-                Name = it.IsUrl ? it.Path : Path.GetFileName(it.Path),
-                Title = dash > 0 ? d[(dash + 3)..] : d,
-                Artist = dash > 0 ? d[..dash] : "",
-                DurationMs = (int)(it.Duration?.TotalMilliseconds ?? 0),
-                Bitrate = it.Bitrate,
-            });
-        }
-        return list;
-    }
+    public IReadOnlyList<Track> QueueTracks() => Pl.Items.Select(it => Library.Find(it.Path) ?? Track.FromItem(it)).ToList();
 
     /// <summary>Replaces the queue with <paramref name="tracks"/> and plays the one at <paramref name="start"/>.</summary>
     public void PlayTracks(IReadOnlyList<Track> tracks, int start)
@@ -796,12 +793,92 @@ public sealed class App : IDisposable
         if (start) PlayIndex(0); else Main.Invalidate();
     }
 
-    public void PlayNext(IReadOnlyList<Track> tracks)
+    /// <summary>
+    /// Soranix's "Add to queue": the songs play after this one, in the order they were added
+    /// (after songs queued before them), then the list goes on.
+    /// </summary>
+    public void AddToQueue(IReadOnlyList<Track> tracks)
     {
         if (tracks.Count == 0) return;
         if (Pl.Count == 0) { Enqueue(tracks); return; }
-        Pl.Add(tracks.Select(t => t.ToPlaylistItem()).ToList(), Pl.Current + 1);
+        int at = Math.Max(Pl.Current + 1, _upNextEnd);
+        if (_upNextEnd == 0) _upNextStart = at;
+        Pl.Add(tracks.Select(t => t.ToPlaylistItem()).ToList(), Math.Min(at, Pl.Count));
+        _upNextEnd = at + tracks.Count;
         Main.Invalidate();
+    }
+
+    // ---------------------------------------------------------------- sleep timer (Soranix)
+
+    public void SetSleep(int minutes, bool endOfSong = false)
+    {
+        _sleepTimer?.Stop();
+        _sleepAt = default;
+        _sleepEnd = endOfSong;
+        if (minutes > 0)
+        {
+            _sleepAt = DateTime.Now.AddMinutes(minutes);
+            _sleepTimer ??= new Timer { Interval = 1000 };
+            _sleepTimer.Tick -= OnSleepTick;
+            _sleepTimer.Tick += OnSleepTick;
+            _sleepTimer.Start();
+        }
+    }
+
+    void OnSleepTick(object? s, EventArgs e)
+    {
+        if (_sleepAt == default || DateTime.Now < _sleepAt) return;
+        _sleepTimer!.Stop();
+        _sleepAt = default;
+        if (Engine.State == PlayState.Playing) Pause();
+        ShowError("SLEEP TIMER: GOOD NIGHT");
+    }
+
+    public ToolStripItem[] SleepMenuItems()
+    {
+        int left = _sleepAt == default ? 0 : (int)Math.Ceiling((_sleepAt - DateTime.Now).TotalMinutes);
+        var list = new List<ToolStripItem>();
+        foreach (var m in new[] { 5, 15, 30, 45, 60, 90 })
+        {
+            int k = m;
+            list.Add(Item(m == 90 ? "1 hour 30" : m + " minutes", () => SetSleep(k), _sleepAt != default && left <= k && left > k - (k <= 5 ? 5 : k <= 15 ? 10 : 15)));
+        }
+        list.Add(Item("End of this song", () => SetSleep(0, endOfSong: true), _sleepEnd));
+        list.Add(new ToolStripSeparator());
+        var off = Item(_sleepAt != default ? $"Turn off ({left} min left)" : "Turn off", () => SetSleep(0));
+        off.Enabled = _sleepAt != default || _sleepEnd;
+        list.Add(off);
+        return list.ToArray();
+    }
+
+    // ---------------------------------------------------------------- library song actions
+
+    public void ToggleFavorite(IReadOnlyList<Track> tracks)
+    {
+        var lib = tracks.Where(t => Library.Find(t.Path) == t).ToList();
+        if (lib.Count == 0) return;
+        bool on = !lib.All(t => t.Rating > 0);
+        foreach (var t in lib) t.Rating = (byte)(on ? 5 : 0);
+        Library.Touch();
+    }
+
+    /// <summary>Takes songs out of the library; the files stay where they are.</summary>
+    public void RemoveFromLibrary(IReadOnlyList<Track> tracks) => Library.Remove(tracks.Where(t => Library.Find(t.Path) == t));
+
+    public void CopyText(string text)
+    {
+        try { Clipboard.SetText(text); } catch { }
+    }
+
+    public void NewPlaylistWith(IReadOnlyList<Track> tracks, IWin32Window? owner = null)
+    {
+        var name = Dialogs.AskText(owner ?? LibWin, "New playlist", "Name of the new playlist:", "My playlist");
+        if (name == null) return;
+        name = MyPlaylists.CleanName(name);
+        int n = 2;
+        var baseName = name;
+        while (MyPlaylists.Exists(name)) name = $"{baseName} ({n++})";
+        MyPlaylists.Create(name, tracks);
     }
 
     public void RemoveFromQueue(IEnumerable<int> rows)
@@ -1063,9 +1140,8 @@ public sealed class App : IDisposable
 
     // ---------------------------------------------------------------- saving
 
-    void SaveAll()
+    void RecordLayout()
     {
-        if (_forRender) return;
         if (Main.WindowState == FormWindowState.Normal)
         {
             S.MainX = Main.Left; S.MainY = Main.Top;
@@ -1075,6 +1151,21 @@ public sealed class App : IDisposable
         S.EqVisible = EqWin.Visible;
         S.LibVisible = LibWin.Visible;
         S.LibW = LibWin.LW; S.LibH = LibWin.LH;
+        S.MainZoom = Main.CustomZoom; S.EqZoom = EqWin.CustomZoom;
+    }
+
+    /// <summary>After a window was moved or resized, a splitter or a column dragged: the layout is kept at once.</summary>
+    public void SaveLayout()
+    {
+        if (_forRender) return;
+        RecordLayout();
+        try { S.Save(); } catch { }
+    }
+
+    void SaveAll()
+    {
+        if (_forRender) return;
+        RecordLayout();
         S.Current = Pl.Current;
         S.ResumeSeconds = Engine.State != PlayState.Stopped ? Engine.Position.TotalSeconds : 0;
         S.VisMode = Main.VisMode;
@@ -1103,6 +1194,9 @@ public sealed class App : IDisposable
         Save(LibWin, "library.png");
         LibWin.ShowView(new ViewKey(ViewKind.Albums));
         Save(LibWin, "library-albums.png");
+        LibWin.SetLogicalSize(640, 500);
+        LibWin.ShowView(new ViewKey(ViewKind.AllSongs));
+        Save(LibWin, "library-tall.png");
         using (var prefs = new PreferencesWindow(this) { StartPosition = FormStartPosition.Manual, Location = new Point(-5000, 0) })
         {
             prefs.Show();

@@ -9,8 +9,14 @@ bundled browser engine.
 Works now:
 - Main window and equalizer drawn from classic skins (4 MIT skins built in, any `.wsz` loads); both can
   be zoomed freely by dragging their bottom-right corner (snaps to sharp 1×/2×/3× sizes)
-- Library window (replaces the playlist editor): music folders, All songs / Albums / Artists / Genres /
-  Years / Recently added / Most played, folder tree, search, sortable list, Now playing queue
+- Library window (replaces the playlist editor), laid out and coloured like our Soranix fork: "Local music"
+  and "YouTube Music" roots; All songs / Albums / Artists / Genres / Years / Favorites / Recently added /
+  Recently played / Most played; My playlists; folder tree; search with Soranix's commands
+  (`artist:"Name" album: title: year:1990-1999`); movable splitter; columns that can be moved, resized,
+  shown or hidden; Soranix's song menu (play, add to queue, add to My playlists, favorites, sleep timer,
+  go to artist/album, share)
+- Every window keeps its place and size; the library also keeps its splitter, columns, sorting and open
+  folders
 - Library store like Winamp's Media Library: one binary file, 13,000 songs load in ~30 ms, rescans only
   read new or changed files, folders are watched while Rinamp runs
 - Options menu and Preferences (Ctrl+P) like Winamp's: taskbar/tray, always on top, size, EasyMove,
@@ -33,6 +39,12 @@ Next: Now Playing window (cover, lyrics, video) · YouTube Music · Radio, Plex,
 | S / R | shuffle / repeat | Alt+G / Alt+E | equalizer / library |
 | Ctrl+P | preferences | Ctrl+T | time elapsed / remaining |
 | Ctrl+A | always on top | Ctrl+E / Ctrl+D | EasyMove / double size |
+
+In the library's list: ↑ ↓ PgUp PgDn Home End move (Shift extends), Ctrl+A selects all, Enter plays,
+Delete removes from the library (the files stay; Preferences → Library brings them back), or from the
+open playlist / Now playing. Q add to queue · E enqueue · M My playlists · L favorite · T sleep timer ·
+A go to album · Alt+A go to artist · Ctrl+C copy "Artist - Title" · Ctrl+F search · Tab tree ↔ list ·
+Backspace back · F5 rescan.
 
 ## Build and run
 
@@ -59,7 +71,8 @@ Explorer integration under a scratch registry key; `--scan <library.dat> <folder
 
 ## Data
 
-Settings, playlist, library and user skins: `%APPDATA%\Rinamp`.
+Settings, playlist, library, My playlists (`Playlists\*.m3u8`) and user skins: `%APPDATA%\Rinamp`.
+Set `RINAMP_DATA` to another folder to run a separate Rinamp (its own settings and library).
 
 ## Credits
 

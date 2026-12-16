@@ -41,6 +41,22 @@ public sealed class Track
     public string SearchText => _search ??= $"{Title}\n{Artist}\n{Album}\n{AlbumArtist}\n{Genre}\n{Name}".ToLowerInvariant();
     public void ResetSearchText() => _search = null;
 
+    /// <summary>A song that isn't in the library (a playlist entry, a stream), from what the playlist knows.</summary>
+    public static Track FromItem(PlaylistItem it)
+    {
+        var d = it.Display;
+        int dash = d.IndexOf(" - ", StringComparison.Ordinal);
+        return new Track
+        {
+            Dir = it.IsUrl ? "" : System.IO.Path.GetDirectoryName(it.Path) ?? "",
+            Name = it.IsUrl ? it.Path : System.IO.Path.GetFileName(it.Path),
+            Title = dash > 0 ? d[(dash + 3)..] : d,
+            Artist = dash > 0 ? d[..dash] : "",
+            DurationMs = (int)(it.Duration?.TotalMilliseconds ?? 0),
+            Bitrate = it.Bitrate,
+        };
+    }
+
     public PlaylistItem ToPlaylistItem() => new(Path)
     {
         Title = TitleFormat.Apply(new TitleFormat.Fields(Title, Artist, Album, AlbumArtist, Year, Genre, TrackNo, Path)),

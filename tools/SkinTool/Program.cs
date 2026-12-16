@@ -64,6 +64,7 @@ if (a[0] == "mask")
 }
 
 if (a[0] == "rebrand") Rebrand.Run(a[1], a[2]);
+if (a[0] == "eqtitle") Rebrand.EqTitle(a[1], a[2]);
 
 static class Rebrand
 {
@@ -110,6 +111,81 @@ static class Rebrand
             a[x - x0, j] = d <= 1 ? 0 : Math.Clamp((Lum(b.GetPixel(x, row + j)) - Lum(bg)) / d, 0, 1);
         }
         return a;
+    }
+
+    /// <summary>"RINAMP EQUALIZER" -> "EQUALIZER": keeps the last word of the equalizer's titles, centred.</summary>
+    public static void EqTitle(string inWsz, string outWsz)
+    {
+        var files = ReadZip(inWsz);
+        using var ms0 = new MemoryStream(files["eqmain.bmp"].data);
+        using var b0 = new Bitmap(ms0);
+        var b = new Bitmap(b0);
+        foreach (int row in new[] { 139, 154 })
+        {
+            const int x0 = 95, x1 = 187, bgL = 92, bgR = 190;
+            var fg = TextColor(b, row, x0, x1);
+            var al = Alpha(b, row, x0, x1, bgL, bgR, fg);
+            bool Ink(int i) { for (int j = 0; j < Rows; j++) if (al[i, j] > 0.2) return true; return false; }
+            int first = -1, last = -1, gapAt = -1, gapLen = 0, run = 0;
+            for (int i = 0; i < al.GetLength(0); i++)
+            {
+                if (Ink(i))
+                {
+                    if (first >= 0 && run > gapLen) { gapLen = run; gapAt = i; }
+                    if (first < 0) first = i;
+                    last = i; run = 0;
+                }
+                else if (first >= 0) run++;
+            }
+            if (gapAt < 0 || gapLen < 3) { Console.WriteLine($"row {row}: one word already"); continue; }
+            int w = last - gapAt + 1;
+            int centre = x0 + (first + last) / 2;
+            int start = centre - w / 2;
+            for (int x = x0; x <= x1; x++) for (int j = 0; j < Rows; j++) b.SetPixel(x, row + j, Bg(b, x, row + j, bgL, bgR));
+            for (int i = 0; i < w; i++) for (int j = 0; j < Rows; j++)
+            {
+                double v = al[gapAt + i, j];
+                if (v > 0) b.SetPixel(start + i, row + j, Lerp(Bg(b, start + i, row + j, bgL, bgR), fg, v));
+            }
+            Console.WriteLine($"eqmain row {row}: text {x0 + first}-{x0 + last}, gap of {gapLen} before {x0 + gapAt} -> {start}-{start + w - 1}");
+        }
+        files["eqmain.bmp"] = (files["eqmain.bmp"].name, Bmp24(b));
+        b.Dispose();
+        WriteZip(outWsz, files);
+    }
+
+    static Dictionary<string, (string name, byte[] data)> ReadZip(string wsz)
+    {
+        var files = new Dictionary<string, (string name, byte[] data)>(StringComparer.OrdinalIgnoreCase);
+        using var z = System.IO.Compression.ZipFile.OpenRead(wsz);
+        foreach (var e in z.Entries)
+        {
+            if (e.FullName.EndsWith('/')) continue;
+            using var es = e.Open(); using var ms = new MemoryStream(); es.CopyTo(ms);
+            files[Path.GetFileName(e.FullName)] = (e.FullName, ms.ToArray());
+        }
+        return files;
+    }
+
+    static byte[] Bmp24(Bitmap b)
+    {
+        using var b24 = new Bitmap(b.Width, b.Height, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+        using (var g = Graphics.FromImage(b24)) g.DrawImage(b, new Rectangle(0, 0, b.Width, b.Height));
+        using var ms = new MemoryStream(); b24.Save(ms, System.Drawing.Imaging.ImageFormat.Bmp);
+        return ms.ToArray();
+    }
+
+    static void WriteZip(string wsz, Dictionary<string, (string name, byte[] data)> files)
+    {
+        var tmp = wsz + ".tmp";
+        if (File.Exists(tmp)) File.Delete(tmp);
+        using (var outZ = System.IO.Compression.ZipFile.Open(tmp, System.IO.Compression.ZipArchiveMode.Create))
+            foreach (var (_, (name, data)) in files)
+            {
+                var e = outZ.CreateEntry(name, System.IO.Compression.CompressionLevel.Optimal);
+                using var es = e.Open(); es.Write(data);
+            }
+        File.Move(tmp, wsz, overwrite: true);
     }
 
     public static void Run(string inWsz, string outWsz)

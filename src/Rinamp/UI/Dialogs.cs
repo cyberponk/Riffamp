@@ -40,6 +40,18 @@ public static class Dialogs
         return f.ShowDialog(owner) == DialogResult.OK && SingleInstance.IsUrl(box.Text.Trim()) ? box.Text.Trim() : null;
     }
 
+    /// <summary>Asks for a line of text (a playlist's name).</summary>
+    public static string? AskText(IWin32Window owner, string title, string label, string value)
+    {
+        using var f = NewForm(title, 360, 120);
+        f.Controls.Add(new Label { Text = label, AutoSize = true, Location = new Point(12, 12) });
+        var box = new TextBox { Location = new Point(12, 36), Width = 336, Text = value };
+        f.Controls.Add(box);
+        Buttons(f);
+        f.Shown += (_, _) => box.SelectAll();
+        return f.ShowDialog(owner) == DialogResult.OK && box.Text.Trim().Length > 0 ? box.Text.Trim() : null;
+    }
+
     /// <summary>Asks for a time in the song (m:ss, h:mm:ss or seconds).</summary>
     public static TimeSpan? AskTime(IWin32Window owner, TimeSpan now, TimeSpan length)
     {

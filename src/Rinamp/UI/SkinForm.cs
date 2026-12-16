@@ -85,52 +85,74 @@ public abstract class SkinForm : Form
 
     // ---------------------------------------------------------------- zoom grip
 
-    const int WM_NCHITTEST = 0x84, HTBOTTOMRIGHT = 17, WM_SIZING = 0x214, WM_ENTERSIZEMOVE = 0x231, WM_EXITSIZEMOVE = 0x232;
-
-    [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
+    const int WM_SETCURSOR = 0x20, WM_MOUSEMOVE = 0x200, WM_LBUTTONDOWN = 0x201, WM_LBUTTONUP = 0x202, WM_CAPTURECHANGED = 0x215, HTCLIENT = 1;
 
     /// <summary>Corner that starts a zoom, in skin pixels.</summary>
     protected virtual int GripSize => 10;
 
+    Point _zoomStart;
+    Size _zoomStartSize;
+
+    static Point MsgPoint(Message m)
+    {
+        long lp = m.LParam.ToInt64();
+        return new Point((short)(lp & 0xFFFF), (short)((lp >> 16) & 0xFFFF));
+    }
+
+    bool InGrip(Point client)
+    {
+        int g = (int)(GripSize * Zoom);
+        return client.X >= ClientSize.Width - g && client.Y >= ClientSize.Height - g && client.X < ClientSize.Width && client.Y < ClientSize.Height;
+    }
+
+    /// <summary>
+    /// The grip zooms the window, keeping its shape. A borderless window gets no native sizing from
+    /// Windows (it has no sizing frame), so the drag is done here: the button press in the corner never
+    /// reaches the window's own mouse handling.
+    /// </summary>
     protected override void WndProc(ref Message m)
     {
         if (Zoomable)
         {
             switch (m.Msg)
             {
-                case WM_NCHITTEST:
-                {
-                    base.WndProc(ref m);
-                    long lp = m.LParam.ToInt64();
-                    var p = PointToClient(new Point((short)(lp & 0xFFFF), (short)((lp >> 16) & 0xFFFF)));
-                    int g = (int)(GripSize * Zoom);
-                    if (p.X >= ClientSize.Width - g && p.Y >= ClientSize.Height - g && p.X < ClientSize.Width && p.Y < ClientSize.Height)
-                        m.Result = HTBOTTOMRIGHT;
+                case WM_SETCURSOR when (m.LParam.ToInt64() & 0xFFFF) == HTCLIENT && (_sizing || InGrip(PointToClient(Cursor.Position))):
+                    Cursor.Current = Cursors.SizeNWSE;
+                    m.Result = 1;
                     return;
-                }
-                case WM_ENTERSIZEMOVE:
+                case WM_LBUTTONDOWN when InGrip(MsgPoint(m)):
                     _sizing = true;
+                    _zoomStart = PointToScreen(MsgPoint(m));
+                    _zoomStartSize = ClientSize;
                     App.Windows.BeginResize(this);
-                    break;
-                case WM_SIZING:
+                    Capture = true;
+                    Cursor.Current = Cursors.SizeNWSE;
+                    return;
+                case WM_MOUSEMOVE when _sizing:
                 {
-                    var rc = Marshal.PtrToStructure<RECT>(m.LParam);
-                    double z = Math.Max((rc.Right - rc.Left) / (double)LW, (rc.Bottom - rc.Top) / (double)LH);
+                    var c = PointToScreen(MsgPoint(m));   // captured: client coordinates, also outside the window
+                    double z = Math.Max((_zoomStartSize.Width + c.X - _zoomStart.X) / (double)LW, (_zoomStartSize.Height + c.Y - _zoomStart.Y) / (double)LH);
                     z = Math.Clamp(z, 1, MaxZoom());
                     double whole = Math.Round(z);
                     if (Math.Abs(z - whole) * LW < 12) z = whole;   // pull to sharp sizes
-                    rc.Right = rc.Left + (int)Math.Round(LW * z);
-                    rc.Bottom = rc.Top + (int)Math.Round(LH * z);
-                    Marshal.StructureToPtr(rc, m.LParam, false);
-                    _zoom = z;
-                    m.Result = 1;
+                    if (Math.Abs(z - Zoom) > 0.0005)
+                    {
+                        _zoom = z;
+                        SetLogicalSize(LW, LH);   // OnResize moves the docked windows along
+                        Update();
+                    }
+                    Cursor.Current = Cursors.SizeNWSE;
                     return;
                 }
-                case WM_EXITSIZEMOVE:
+                case WM_LBUTTONUP when _sizing:
+                    Capture = false;   // WM_CAPTURECHANGED ends the zoom
+                    return;
+                case WM_CAPTURECHANGED when _sizing:
                     _sizing = false;
                     App.Windows.EndResize();
                     if (Math.Abs(_zoom - S) < 0.001) _zoom = 0;
                     OnZoomChanged();
+                    App.SaveLayout();
                     break;
             }
         }
@@ -236,7 +258,7 @@ public abstract class SkinForm : Form
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
-        if (_moving) { _moving = false; App.Windows.EndDrag(); }
+        if (_moving) { _moving = false; App.Windows.EndDrag(); App.SaveLayout(); }
     }
 
     protected override void OnActivated(EventArgs e) { base.OnActivated(e); Invalidate(); }

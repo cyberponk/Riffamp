@@ -1,85 +1,240 @@
+using Rinamp.Core;
 using Rinamp.Core.Library;
 
 namespace Rinamp.UI;
 
 /// <summary>
-/// The library (it replaces the playlist editor): a sidebar with the views and music folders, a
-/// search box and a sortable list. The frame comes from the skin's gen.bmp; the inside is drawn at
-/// screen resolution in the skin's genex.bmp colours.
+/// The library, laid out and coloured like our Soranix fork's: a sidebar with the "Local music" and
+/// "YouTube Music" roots, a search bar, a sortable song list and Play / Enqueue / More. The frame
+/// comes from the skin (gen.bmp); the inside is drawn at screen resolution.
+/// The splitter, the columns (order, widths, which ones), the sort, the folded roots and the open
+/// folders are remembered.
 /// </summary>
 public sealed class LibraryWindow : SkinForm
 {
     const int FrameL = 11, FrameR = 8, FrameT = 20, FrameB = 14;
-    public const int MinW = 400, MinH = 220;
+    public const int MinW = 420, MinH = 240;
 
-    sealed record SideItem(string Text, int Indent, ViewKey? Key, bool Header = false, string? Action = null, FolderTree.Node? Node = null);
-    sealed record Col(string Head, int Weight, int Fixed, SortBy Sort, bool Right = false);
+    // ---- Soranix colours (style.css)
+    static readonly Color Black = Color.Black;
+    static readonly Color TreeHover = C("#1a1d33"), SelBg = C("#0000c6"), Green = C("#00f800");
+    static readonly Color Grey = C("#a8abbe"), GreyHover = C("#e6e8f2"), Dim = C("#7a7e9c"), RootLine = C("#2a2d45"), Red = C("#ff2a2a");
+    static readonly Color Btn1 = C("#c4c7d6"), Btn2 = C("#8c90a8"), BtnLo = C("#3b3e52"), BtnHi = C("#eeeeff"), BtnBorder = C("#1c1e2c"), Ico = C("#232538");
+    static readonly Color HeadText = C("#e6e8ff"), SubText = C("#9aa0c4"), ScrollThumb = Grey, ScrollTrack = C("#2a2b3d");
+    static Color C(string hex) => ColorTranslator.FromHtml(hex);
 
-    static readonly Col[] SongCols = { new("#", 0, 40, SortBy.Number, true), new("Title", 40, 0, SortBy.Title), new("Artist", 30, 0, SortBy.Artist), new("Album", 30, 0, SortBy.Album), new("Time", 0, 50, SortBy.Time, true) };
-    static readonly Col[] AlbumCols = { new("Album", 50, 0, SortBy.Default), new("Artist", 40, 0, SortBy.Artist), new("Year", 0, 44, SortBy.Year, true), new("Songs", 0, 50, SortBy.Number, true), new("Time", 0, 72, SortBy.Time, true) };
-    static readonly Col[] ArtistCols = { new("Artist", 60, 0, SortBy.Default), new("Albums", 30, 0, SortBy.Default), new("Songs", 0, 50, SortBy.Number, true), new("Time", 0, 72, SortBy.Time, true) };
-    static readonly Col[] NameCols = { new("Name", 100, 0, SortBy.Default), new("Songs", 0, 50, SortBy.Number, true), new("Time", 0, 72, SortBy.Time, true) };
+    // ---- columns
+    sealed record ColDef(string Id, string Head, int Width, SortBy Sort, bool Right, Func<LibraryWindow, Track, int, string>? Song, Func<GroupRow, string>? Group);
 
-    readonly TextBox _search;
-    readonly System.Windows.Forms.Timer _searchTimer;
+    static readonly ColDef[] SongCols =
+    {
+        new("num", "#", 40, SortBy.Number, true, (w, t, i) => w.NumText(t, i), null),
+        new("title", "Title", 220, SortBy.Title, false, (w, t, i) => t.Title, null),
+        new("artist", "Artist", 150, SortBy.Artist, false, (w, t, i) => t.Artist, null),
+        new("album", "Album", 150, SortBy.Album, false, (w, t, i) => t.Album, null),
+        new("albumartist", "Album artist", 130, SortBy.AlbumArtist, false, (w, t, i) => t.AlbumArtist, null),
+        new("year", "Year", 44, SortBy.Year, true, (w, t, i) => t.Year > 0 ? t.Year.ToString() : "", null),
+        new("genre", "Genre", 90, SortBy.Genre, false, (w, t, i) => t.Genre, null),
+        new("time", "Time", 52, SortBy.Time, true, (w, t, i) => t.DurationMs > 0 ? LibraryViews.FormatTime(t.DurationMs) : "", null),
+        new("plays", "Plays", 48, SortBy.Plays, true, (w, t, i) => t.PlayCount > 0 ? t.PlayCount.ToString() : "", null),
+        new("bitrate", "Kbps", 48, SortBy.Bitrate, true, (w, t, i) => t.Bitrate > 0 ? t.Bitrate.ToString() : "", null),
+        new("added", "Added", 84, SortBy.Added, false, (w, t, i) => t.Added > 0 ? new DateTime(t.Added, DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd") : "", null),
+        new("lastplayed", "Last played", 110, SortBy.LastPlayed, false, (w, t, i) => t.LastPlayed > 0 ? new DateTime(t.LastPlayed, DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm") : "", null),
+        new("fav", "♥", 24, SortBy.Default, false, (w, t, i) => t.Rating > 0 ? "♥" : "", null),
+        new("file", "File", 180, SortBy.File, false, (w, t, i) => t.Path, null),
+    };
+    const string DefaultSongCols = "num:40,title:240,artist:160,album:160,time:52";
+
+    static readonly ColDef[] AlbumCols =
+    {
+        new("name", "Album", 240, SortBy.Default, false, null, g => g.Name),
+        new("sub", "Artist", 170, SortBy.Artist, false, null, g => g.Sub),
+        new("year", "Year", 44, SortBy.Year, true, null, g => g.Year > 0 ? g.Year.ToString() : ""),
+        new("count", "Songs", 52, SortBy.Number, true, null, g => g.Count.ToString("N0")),
+        new("time", "Time", 76, SortBy.Time, true, null, g => LibraryViews.FormatLong(g.DurationMs)),
+    };
+    static readonly ColDef[] ArtistCols =
+    {
+        new("name", "Artist", 260, SortBy.Default, false, null, g => g.Name),
+        new("sub", "Albums", 90, SortBy.Default, false, null, g => g.Sub),
+        new("count", "Songs", 52, SortBy.Number, true, null, g => g.Count.ToString("N0")),
+        new("time", "Time", 76, SortBy.Time, true, null, g => LibraryViews.FormatLong(g.DurationMs)),
+    };
+    static readonly ColDef[] NameCols =
+    {
+        new("name", "Name", 260, SortBy.Default, false, null, g => g.Name),
+        new("count", "Songs", 52, SortBy.Number, true, null, g => g.Count.ToString("N0")),
+        new("time", "Time", 76, SortBy.Time, true, null, g => LibraryViews.FormatLong(g.DurationMs)),
+    };
+
+    static string SetOf(ViewKind k, bool groups) => !groups ? "songs" : k switch { ViewKind.Albums => "albums", ViewKind.Artists => "artists", _ => "names" };
+    string ColSet => SetOf(_key.Kind, _view?.Groups != null);
+    ColDef[] AllCols => ColSet switch { "songs" => SongCols, "albums" => AlbumCols, "artists" => ArtistCols, _ => NameCols };
+
+    /// <summary>The visible columns of the current set, in order, with their widths (skin pixels).</summary>
+    List<(ColDef def, int w)> Cols()
+    {
+        var all = AllCols;
+        var stored = App.S.LibColumns.GetValueOrDefault(ColSet) ?? (ColSet == "songs" ? DefaultSongCols : string.Join(",", all.Select(c => $"{c.Id}:{c.Width}")));
+        var list = new List<(ColDef, int)>();
+        foreach (var part in stored.Split(',', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var kv = part.Split(':');
+            var def = all.FirstOrDefault(c => c.Id == kv[0]);
+            if (def == null || list.Any(x => x.Item1 == def)) continue;
+            list.Add((def, kv.Length > 1 && int.TryParse(kv[1], out var w) ? Math.Max(16, w) : def.Width));
+        }
+        if (list.Count == 0) list.Add((all[0], all[0].Width));
+        return list;
+    }
+
+    void SaveCols(List<(ColDef def, int w)> cols) =>
+        App.S.LibColumns[ColSet] = string.Join(",", cols.Select(c => $"{c.def.Id}:{c.w}"));
+
+    // ---- tree
+    enum TK { Root, Group, Item, Action }
+    sealed record TItem(TK Kind, string Text, int Level, ViewKey? Key = null, string? Root = null, string? Action = null,
+        FolderTree.Node? Node = null, string? Playlist = null, bool Other = false);
+
+    // ---- state
+    readonly SearchBox _search;
+    readonly FocusSink _sink;
+    readonly System.Windows.Forms.Timer _searchTimer, _flashTimer;
     ViewKey _key = new(ViewKind.AllSongs);
     readonly Stack<ViewKey> _back = new();
     ViewResult? _view;
     SortBy _sort;
     bool _desc;
-    int _top, _sideTop, _focus = -1, _anchor = -1;
+    int _top, _sideTop, _focus = -1, _anchor = -1, _sideHover = -1;
     readonly HashSet<int> _sel = new();
-    List<SideItem> _side = new();
-    readonly HashSet<string> _expanded = new(StringComparer.OrdinalIgnoreCase);
+    List<TItem> _side = new();
     FolderTree? _tree;
+    bool _treeFocused;
+    string? _flash;
 
     string? _pressed;
-    bool _resizing, _dragGridScroll, _dragSideScroll, _closePressed;
-    Point _resStart;
+    enum Drag { None, Resize, GridScroll, SideScroll, Split, ColResize, ColMove, ColPress }
+    Drag _drag;
+    Point _dragStart;
     Size _resSize;
-    Font? _font, _bold, _big, _titleFont;
+    int _dragCol, _dragColW, _dragColTarget, _dragX;
+    bool _closePressed;
+    Font? _font, _bold, _small, _smallBold, _big, _titleFont, _mono;
     int _fontScale;
 
     // layout, in screen pixels
-    Rectangle _content, _sidePane, _sideList, _sideScroll, _searchRect, _titleRect, _grid, _gridHeader, _gridRows, _gridScroll, _status;
+    Rectangle _content, _treeCol, _treeHead, _sideList, _sideScroll, _split, _searchRect, _titleRect, _grid, _gridHeader, _gridRows, _gridScroll, _status;
     readonly List<(Rectangle r, string id, string text)> _buttons = new();
+
+    /// <summary>Takes the keyboard for the list and the sidebar (a Form gives its focus to the search box otherwise).</summary>
+    sealed class FocusSink : Control
+    {
+        public FocusSink() { SetStyle(ControlStyles.Selectable, true); TabStop = true; }
+        protected override bool IsInputKey(Keys k) =>
+            (k & Keys.KeyCode) is Keys.Up or Keys.Down or Keys.Left or Keys.Right or Keys.PageUp or Keys.PageDown
+                or Keys.Home or Keys.End or Keys.Enter or Keys.Delete or Keys.Back or Keys.Escape || base.IsInputKey(k);
+    }
+
+    /// <summary>The search field, Soranix style (black, green monospace).</summary>
+    sealed class SearchBox : TextBox
+    {
+        public SearchBox() { BorderStyle = BorderStyle.None; BackColor = Color.Black; ForeColor = C("#00f800"); }
+    }
 
     public LibraryWindow(App app) : base(app)
     {
         Text = "Rinamp Library";
-        _search = new TextBox { BorderStyle = BorderStyle.None, PlaceholderText = "Search songs, artists, albums..." };
+        _sink = new FocusSink { Bounds = new Rectangle(-20, -20, 1, 1) };
+        _sink.GotFocus += (_, _) => Invalidate();
+        _sink.LostFocus += (_, _) => Invalidate();
+        Controls.Add(_sink);
+        _search = new SearchBox { PlaceholderText = "Search (? for commands)" };
         _searchTimer = new System.Windows.Forms.Timer { Interval = 300 };
         _searchTimer.Tick += (_, _) => { _searchTimer.Stop(); DoSearch(); };
+        _flashTimer = new System.Windows.Forms.Timer { Interval = 3500 };
+        _flashTimer.Tick += (_, _) => { _flashTimer.Stop(); _flash = null; Invalidate(_status); };
         _search.TextChanged += (_, _) => { _searchTimer.Stop(); _searchTimer.Start(); };
+        _search.GotFocus += (_, _) => Invalidate(_searchRect);
+        _search.LostFocus += (_, _) => Invalidate(_searchRect);
         _search.KeyDown += (_, e) =>
         {
             if (e.KeyCode == Keys.Enter) { _searchTimer.Stop(); DoSearch(); e.SuppressKeyPress = true; }
-            else if (e.KeyCode == Keys.Escape) { _search.Text = ""; Focus(); e.SuppressKeyPress = true; }
-            else if (e.KeyCode == Keys.Down) { Focus(); MoveFocus(0); e.SuppressKeyPress = true; }
+            else if (e.KeyCode == Keys.Escape) { _search.Text = ""; FocusList(); e.SuppressKeyPress = true; }
+            else if (e.KeyCode == Keys.Down) { FocusList(); MoveFocus(_focus < 0 ? 0 : _focus); e.SuppressKeyPress = true; }
         };
         Controls.Add(_search);
 
-        if (Enum.TryParse<ViewKind>(app.S.LibView, out var k) && k != ViewKind.Search) _key = new ViewKey(k, app.S.LibViewArg ?? "");
-        SetLogicalSize(Math.Max(MinW, app.S.LibW), Math.Max(MinH, app.S.LibH));
+        var s = app.S;
+        if (Enum.TryParse<ViewKind>(s.LibView, out var k) && k != ViewKind.Search) _key = new ViewKey(k, s.LibViewArg ?? "");
+        if (_key.Kind == ViewKind.Playlist && !MyPlaylists.Exists(_key.Arg)) _key = new ViewKey(ViewKind.AllSongs);
+        LoadSort();
+        SetLogicalSize(Math.Max(MinW, s.LibW), Math.Max(MinH, s.LibH));
 
         app.Library.Changed += () => { _tree = null; Rebuild(keepScroll: true); };
-        app.Library.Progress += _ => { if (Visible) Invalidate(_status); };
-        app.Pl.Changed += () => { if (_key.Kind == ViewKind.Queue) Rebuild(keepScroll: true); else Invalidate(); };
+        app.Library.Progress += _ => { if (Visible) Invalidate(); };
+        app.Pl.Changed += () => { if (_key.Kind == ViewKind.Queue) Rebuild(keepScroll: true); else { BuildSide(); Invalidate(); } };
+        MyPlaylists.Changed += () =>
+        {
+            if (IsDisposed) return;
+            if (_key.Kind == ViewKind.Playlist && !MyPlaylists.Exists(_key.Arg)) Navigate(new ViewKey(ViewKind.AllSongs), push: false);
+            else Rebuild(keepScroll: true);
+        };
         Rebuild();
     }
 
     public ViewKey CurrentView => _key;
-
     public void ShowView(ViewKey key) => Navigate(key);
 
+    protected override void OnShown(EventArgs e) { base.OnShown(e); FocusList(); }
+    protected override void OnActivated(EventArgs e) { base.OnActivated(e); if (!_search.Focused) _sink.Focus(); }
+
+    void FocusList() { _treeFocused = false; _sink.Focus(); Invalidate(); }
+
+    void Flash(string text)
+    {
+        _flash = text;
+        _flashTimer.Stop(); _flashTimer.Start();
+        Invalidate(_status);
+    }
+
     // ---------------------------------------------------------------- data
+
+    void LoadSort()
+    {
+        _sort = SortBy.Default; _desc = false;
+        if (_key.Kind is ViewKind.Queue or ViewKind.Playlist) return;   // their own order
+        var groups = _key.Kind is ViewKind.Albums or ViewKind.Artists or ViewKind.Genres or ViewKind.Years;
+        if (App.S.LibSort.GetValueOrDefault(SetOf(_key.Kind, groups)) is { } v)
+        {
+            var p = v.Split(' ');
+            if (Enum.TryParse<SortBy>(p[0], out var sb)) _sort = sb;
+            _desc = p.Length > 1 && p[1] == "desc";
+        }
+    }
+
+    void SaveSort()
+    {
+        if (_key.Kind is ViewKind.Queue or ViewKind.Playlist) return;
+        App.S.LibSort[ColSet] = _sort + (_desc ? " desc" : "");
+    }
+
+    IReadOnlyList<Track> ListFor(ViewKey key) => key.Kind switch
+    {
+        ViewKind.Queue => App.QueueTracks(),
+        ViewKind.Playlist => MyPlaylists.Tracks(key.Arg, App.Library),
+        _ => Array.Empty<Track>(),
+    };
 
     public void Rebuild(bool keepScroll = false)
     {
         _tree ??= FolderTree.Build(App.S.LibraryFolders, App.Library.Tracks);
-        _view = LibraryViews.Build(App.Library, _key, App.QueueTracks(), _sort, _desc);
+        _view = LibraryViews.Build(App.Library, _key, ListFor(_key), _sort, _desc);
         if (!keepScroll) { _top = 0; _sel.Clear(); _focus = _anchor = -1; }
-        else _sel.RemoveWhere(i => i >= _view.Count);
+        else
+        {
+            _sel.RemoveWhere(i => i >= _view.Count);
+            if (_focus >= _view.Count) _focus = _view.Count - 1;
+        }
         BuildSide();
         ClampScroll();
         Invalidate();
@@ -88,53 +243,91 @@ public sealed class LibraryWindow : SkinForm
     void BuildSide()
     {
         var lib = App.Library;
-        var s = new List<SideItem>
+        var s = App.S;
+        var list = new List<TItem>
         {
-            new($"My music ({lib.Tracks.Count:N0})", 0, null, Header: true),
-            new("All songs", 1, new ViewKey(ViewKind.AllSongs)),
-            new("Albums", 1, new ViewKey(ViewKind.Albums)),
-            new("Artists", 1, new ViewKey(ViewKind.Artists)),
-            new("Genres", 1, new ViewKey(ViewKind.Genres)),
-            new("Years", 1, new ViewKey(ViewKind.Years)),
-            new("Recently added", 1, new ViewKey(ViewKind.RecentlyAdded)),
-            new("Most played", 1, new ViewKey(ViewKind.MostPlayed)),
-            new($"Now playing ({App.Pl.Count:N0})", 0, new ViewKey(ViewKind.Queue), Header: true),
-            new($"Folders ({App.S.LibraryFolders.Count})", 0, null, Header: true),
+            new(TK.Item, $"Now playing ({App.Pl.Count:N0})", 0, new ViewKey(ViewKind.Queue)),
         };
-        if (_tree != null)
+
+        // Local music
+        list.Add(new TItem(TK.Root, "Local music", 0, Root: "lf"));
+        if (!s.LibFolded.Contains("lf"))
         {
-            void Add(FolderTree.Node n, int indent)
+            int favs = lib.Tracks.Count(t => t.Rating > 0);
+            list.Add(new TItem(TK.Group, $"My music ({lib.Tracks.Count:N0})", 1));
+            list.Add(new TItem(TK.Item, "All songs", 1, new ViewKey(ViewKind.AllSongs)));
+            list.Add(new TItem(TK.Item, "Albums", 1, new ViewKey(ViewKind.Albums)));
+            list.Add(new TItem(TK.Item, "Artists", 1, new ViewKey(ViewKind.Artists)));
+            list.Add(new TItem(TK.Item, "Genres", 1, new ViewKey(ViewKind.Genres)));
+            list.Add(new TItem(TK.Item, "Years", 1, new ViewKey(ViewKind.Years)));
+            list.Add(new TItem(TK.Item, favs > 0 ? $"Favorites ({favs:N0})" : "Favorites", 1, new ViewKey(ViewKind.Favorites)));
+            list.Add(new TItem(TK.Item, "Recently added", 1, new ViewKey(ViewKind.RecentlyAdded)));
+            list.Add(new TItem(TK.Item, "Recently played", 1, new ViewKey(ViewKind.RecentlyPlayed)));
+            list.Add(new TItem(TK.Item, "Most played", 1, new ViewKey(ViewKind.MostPlayed)));
+
+            var pls = MyPlaylists.Names();
+            list.Add(new TItem(TK.Group, pls.Count > 0 ? $"My playlists ({pls.Count})" : "My playlists", 1));
+            foreach (var p in pls) list.Add(new TItem(TK.Item, p, 1, new ViewKey(ViewKind.Playlist, p), Playlist: p));
+            list.Add(new TItem(TK.Action, "+ New playlist...", 1, Action: "newpl"));
+
+            list.Add(new TItem(TK.Group, s.LibraryFolders.Count > 0 ? $"Folders ({s.LibraryFolders.Count})" : "Folders", 1));
+            if (_tree is { Roots.Count: > 0 })
             {
-                s.Add(new SideItem($"{n.Name} ({n.Count:N0})", indent, new ViewKey(ViewKind.Folder, n.Path), Node: n));
-                if (_expanded.Contains(n.Path)) foreach (var c in n.Children) Add(c, indent + 1);
+                void Add(FolderTree.Node n, int level)
+                {
+                    list.Add(new TItem(TK.Item, $"{n.Name} ({n.Count:N0})", level, new ViewKey(ViewKind.Folder, n.Path), Node: n));
+                    if (s.LibExpanded.Contains(n.Path, StringComparer.OrdinalIgnoreCase))
+                        foreach (var c in n.Children) Add(c, level + 1);
+                }
+                foreach (var r in _tree.Roots) Add(r, 1);
             }
-            foreach (var r in _tree.Roots) Add(r, 1);
+            else list.Add(new TItem(TK.Action, "No folders yet — click Add folder", 1, Action: "addfolder"));
         }
-        s.Add(new SideItem("+ Add a music folder...", 1, null, Action: "addfolder"));
-        _side = s;
+
+        // YouTube Music comes with a later stage: its items are there, grey, as in the fork's combined tree
+        list.Add(new TItem(TK.Root, "YouTube Music", 0, Root: "ytm", Other: true));
+        if (!s.LibFolded.Contains("ytm"))
+        {
+            list.Add(new TItem(TK.Group, "Find music", 1));
+            list.Add(new TItem(TK.Action, "Search YouTube Music", 1, Action: "ytm", Other: true));
+            list.Add(new TItem(TK.Action, "Discover new music", 1, Action: "ytm", Other: true));
+            list.Add(new TItem(TK.Group, "Your library", 1));
+            list.Add(new TItem(TK.Action, "Sign in to YouTube Music", 1, Action: "ytm", Other: true));
+        }
+        _side = list;
     }
 
     void Navigate(ViewKey key, bool push = true)
     {
-        if (key == _key && _view != null) return;
+        if (key == _key && _view != null) { Rebuild(keepScroll: true); return; }
         if (push) _back.Push(_key);
         _key = key;
-        _sort = SortBy.Default; _desc = false;
+        LoadSort();
         if (key.Kind != ViewKind.Search && _search.Text.Length > 0) { _search.Text = ""; _searchTimer.Stop(); }
         if (key.Kind != ViewKind.Search) { App.S.LibView = key.Kind.ToString(); App.S.LibViewArg = key.Arg; }
         Rebuild();
+        EnsureSideVisible();
+    }
+
+    void EnsureSideVisible()
+    {
+        int i = _side.FindIndex(t => t.Key is { } k && k == _key);
+        if (i < 0) return;
+        if (i < _sideTop) _sideTop = i;
+        else if (i >= _sideTop + SideVisible) _sideTop = i - SideVisible + 1;
+        ClampScroll();
     }
 
     void GoBack()
     {
         if (_back.Count == 0) return;
-        var k = _back.Pop();
-        Navigate(k, push: false);
+        Navigate(_back.Pop(), push: false);
     }
 
     void DoSearch()
     {
         var text = _search.Text.Trim();
+        if (text == "?") { ShowSearchHelp(); return; }
         if (text.Length == 0)
         {
             if (_key.Kind == ViewKind.Search) GoBack();
@@ -144,12 +337,13 @@ public sealed class LibraryWindow : SkinForm
         else Navigate(new ViewKey(ViewKind.Search, text));
     }
 
-    Col[] Columns => _view?.Groups == null ? SongCols : _key.Kind switch
-    {
-        ViewKind.Albums => AlbumCols,
-        ViewKind.Artists => ArtistCols,
-        _ => NameCols,
-    };
+    void ShowSearchHelp() =>
+        MessageBox.Show(this, SearchCommands.Help, "Search commands", MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+    bool IsSongList => _view?.Songs != null;
+    bool IsLibraryList => IsSongList && _key.Kind is not (ViewKind.Queue or ViewKind.Playlist);
+
+    List<int> SelRows() => _sel.OrderBy(i => i).ToList();
 
     List<Track> TracksOf(IEnumerable<int> rows)
     {
@@ -164,6 +358,7 @@ public sealed class LibraryWindow : SkinForm
         return list;
     }
 
+    List<Track> Selected() => TracksOf(_sel.Count > 0 ? _sel : _focus >= 0 ? new[] { _focus } : Array.Empty<int>());
     List<Track> SelectedOrAll() => TracksOf(_sel.Count > 0 ? _sel : Enumerable.Range(0, _view?.Count ?? 0));
 
     void OpenRow(int i)
@@ -177,9 +372,48 @@ public sealed class LibraryWindow : SkinForm
     void PlaySelection()
     {
         if (_view == null) return;
-        if (_view.Songs != null && _sel.Count == 1) { OpenRow(_sel.First()); return; }
+        if (_view.Songs != null && _sel.Count <= 1) { OpenRow(_sel.Count == 1 ? _sel.First() : Math.Max(0, _focus)); return; }
         var list = SelectedOrAll();
         if (list.Count > 0) App.PlayTracks(list, 0);
+    }
+
+    /// <summary>Delete: out of the queue or playlist that is open, else out of the library (the files stay).</summary>
+    void RemoveSelected()
+    {
+        if (_view == null || _sel.Count == 0 && _focus < 0) return;
+        var rows = _sel.Count > 0 ? SelRows() : new List<int> { _focus };
+        int first = rows.Min();
+        switch (_key.Kind)
+        {
+            case ViewKind.Queue:
+                App.RemoveFromQueue(rows);
+                break;
+            case ViewKind.Playlist:
+                MyPlaylists.RemoveAt(_key.Arg, rows);
+                break;
+            default:
+                if (!IsLibraryList) return;
+                var t = TracksOf(rows);
+                App.RemoveFromLibrary(t);
+                Flash(t.Count == 1 ? "Removed from the library (file kept)" : $"{t.Count:N0} removed from the library (files kept)");
+                break;
+        }
+        _sel.Clear();
+        if (_view != null && _view.Count > 0)
+        {
+            _focus = _anchor = Math.Min(first, _view.Count - 1);
+            _sel.Add(_focus);
+            EnsureVisible(_focus);
+        }
+        Invalidate();
+    }
+
+    string NumText(Track t, int i)
+    {
+        bool playing = _key.Kind == ViewKind.Queue ? i == App.Pl.Current
+            : App.Pl.CurrentItem?.Path is { } p && string.Equals(t.Path, p, StringComparison.OrdinalIgnoreCase);
+        string num = _key.Kind == ViewKind.Album && t.TrackNo > 0 ? t.TrackNo.ToString() : (i + 1).ToString();
+        return playing ? "▶ " + num : num;
     }
 
     // ---------------------------------------------------------------- layout
@@ -187,18 +421,21 @@ public sealed class LibraryWindow : SkinForm
     void EnsureFonts()
     {
         if (_font != null && _fontScale == S) return;
-        _font?.Dispose(); _bold?.Dispose(); _big?.Dispose(); _titleFont?.Dispose();
-        _font = new Font("Segoe UI", 12f * S, GraphicsUnit.Pixel);
-        _bold = new Font("Segoe UI", 12f * S, FontStyle.Bold, GraphicsUnit.Pixel);
-        _big = new Font("Segoe UI", 15f * S, FontStyle.Bold, GraphicsUnit.Pixel);
-        _titleFont = new Font("Segoe UI", 8.5f * S, FontStyle.Bold, GraphicsUnit.Pixel);
-        _search.Font = _font;
+        foreach (var f in new[] { _font, _bold, _small, _smallBold, _big, _titleFont, _mono }) f?.Dispose();
+        _font = new Font("Arial", 12f * S, GraphicsUnit.Pixel);
+        _bold = new Font("Arial", 12f * S, FontStyle.Bold, GraphicsUnit.Pixel);
+        _small = new Font("Arial", 11f * S, GraphicsUnit.Pixel);
+        _smallBold = new Font("Arial", 11f * S, FontStyle.Bold, GraphicsUnit.Pixel);
+        _big = new Font("Arial", 14f * S, FontStyle.Bold, GraphicsUnit.Pixel);
+        _titleFont = new Font("Arial", 8.5f * S, FontStyle.Bold, GraphicsUnit.Pixel);
+        _mono = new Font("Consolas", 12f * S, GraphicsUnit.Pixel);
+        _search.Font = _mono;
         _fontScale = S;
     }
 
     int RowH => 18 * S;
     int VisibleRows => Math.Max(1, _gridRows.Height / RowH);
-    int SideVisible => Math.Max(1, _sideList.Height / RowH);
+    int SideVisible => Math.Max(1, (_sideList.Height - 6 * S) / RowH);
 
     void DoLayout()
     {
@@ -206,33 +443,45 @@ public sealed class LibraryWindow : SkinForm
         int u = S, pad = 4 * u, btnH = 20 * u;
         _buttons.Clear();
         var c = _content = new Rectangle(FrameL * u, FrameT * u, ClientSize.Width - (FrameL + FrameR) * u, ClientSize.Height - (FrameT + FrameB) * u);
-        int sw = Math.Clamp(c.Width / 3, 120 * u, 180 * u);
-        _sidePane = new Rectangle(c.X + pad, c.Y + pad, sw, c.Height - 2 * pad);
-        int half = (sw - pad) / 2;
-        _buttons.Add((new Rectangle(_sidePane.X, _sidePane.Y + 20 * u, half, btnH), "addfolder", "Add folder"));
-        _buttons.Add((new Rectangle(_sidePane.X + half + pad, _sidePane.Y + 20 * u, sw - half - pad, btnH), "rescan", App.Library.Scanning ? "Stop scan" : "Rescan"));
-        int listY = _sidePane.Y + 20 * u + btnH + pad;
-        _sideList = new Rectangle(_sidePane.X, listY, sw - 10 * u, _sidePane.Bottom - listY);
-        _sideScroll = new Rectangle(_sideList.Right, _sideList.Y, 10 * u, _sideList.Height);
+        int inner = c.Width - 2 * pad;
+        int split = Math.Clamp(App.S.LibSplit * u, 130 * u, Math.Max(130 * u, inner - 240 * u));
 
-        int rx = _sidePane.Right + pad, rw = c.Right - pad - rx;
-        _buttons.Add((new Rectangle(rx, c.Y + pad, 24 * u, btnH), "back", "◀"));
-        _searchRect = new Rectangle(rx + 28 * u, c.Y + pad, rw - 28 * u, btnH);
+        // the sidebar: its header (title, rescan, Add folder / Open file(s), Sort) and the tree
+        _treeCol = new Rectangle(c.X + pad, c.Y + pad, split, c.Height - 2 * pad);
+        int hh = 5 * u + 16 * u + 5 * u + 20 * u + 4 * u + 20 * u + 6 * u;
+        _treeHead = new Rectangle(_treeCol.X, _treeCol.Y, _treeCol.Width, hh);
+        int bx = _treeHead.X + 5 * u, bw = _treeHead.Width - 10 * u;
+        _buttons.Add((new Rectangle(_treeHead.Right - 5 * u - 24 * u, _treeHead.Y + 4 * u, 24 * u, 18 * u), "rescan", "⟳"));
+        int chipY = _treeHead.Y + 5 * u + 16 * u + 5 * u;
+        int half = (bw - 4 * u) / 2;
+        _buttons.Add((new Rectangle(bx, chipY, half, 20 * u), "addfolder", "Add folder"));
+        _buttons.Add((new Rectangle(bx + half + 4 * u, chipY, bw - half - 4 * u, 20 * u), "openfiles", "Open file(s)"));
+        _buttons.Add((new Rectangle(bx, chipY + 24 * u, bw, 20 * u), "sort", "Sort"));
+        int ty = _treeHead.Bottom + pad;
+        _sideList = new Rectangle(_treeCol.X, ty, _treeCol.Width - 12 * u, _treeCol.Bottom - ty);
+        _sideScroll = new Rectangle(_sideList.Right, _sideList.Y, 12 * u, _sideList.Height);
+        _split = new Rectangle(_treeCol.Right, c.Y + pad, pad, c.Height - 2 * pad);
+
+        // the right pane
+        int rx = _treeCol.Right + pad, rw = c.Right - pad - rx;
+        _buttons.Add((new Rectangle(rx, c.Y + pad, 26 * u, 22 * u), "back", "◀"));
+        _buttons.Add((new Rectangle(c.Right - pad - 22 * u, c.Y + pad, 22 * u, 22 * u), "help", "?"));
+        _searchRect = new Rectangle(rx + 30 * u, c.Y + pad, rw - 56 * u, 22 * u);
         int th = _search.PreferredHeight;
-        _search.Bounds = new Rectangle(_searchRect.X + 5 * u, _searchRect.Y + (btnH - th) / 2, _searchRect.Width - 10 * u, th);
-        _titleRect = new Rectangle(rx, _searchRect.Bottom + pad, rw - 96 * u, 34 * u);
-        _buttons.Add((new Rectangle(c.Right - pad - 90 * u, _titleRect.Y + 7 * u, 90 * u, btnH), "np", "Now Playing"));
+        _search.Bounds = new Rectangle(_searchRect.X + 6 * u, _searchRect.Y + (_searchRect.Height - th) / 2, _searchRect.Width - 12 * u, th);
+        _titleRect = new Rectangle(rx, _searchRect.Bottom + pad, rw - 100 * u, 32 * u);
+        _buttons.Add((new Rectangle(c.Right - pad - 96 * u, _titleRect.Y + 6 * u, 96 * u, 20 * u), "np", "Now Playing"));
 
         int by = c.Bottom - pad - btnH;
-        _buttons.Add((new Rectangle(rx, by, 52 * u, btnH), "play", "Play"));
-        _buttons.Add((new Rectangle(rx + 56 * u, by, 68 * u, btnH), "enqueue", "Enqueue"));
-        _buttons.Add((new Rectangle(rx + 128 * u, by, 52 * u, btnH), "more", "More ▾"));
-        _status = new Rectangle(rx + 186 * u, by, rw - 186 * u, btnH);
+        _buttons.Add((new Rectangle(rx, by, 54 * u, btnH), "play", "Play"));
+        _buttons.Add((new Rectangle(rx + 58 * u, by, 70 * u, btnH), "enqueue", "Enqueue"));
+        _buttons.Add((new Rectangle(rx + 132 * u, by, 64 * u, btnH), "more", "More ▾"));
+        _status = new Rectangle(rx + 200 * u, by, rw - 200 * u, btnH);
 
         _grid = new Rectangle(rx, _titleRect.Bottom + pad, rw, by - pad - (_titleRect.Bottom + pad));
-        _gridHeader = new Rectangle(_grid.X, _grid.Y, _grid.Width - 10 * u, 18 * u);
-        _gridRows = new Rectangle(_grid.X, _grid.Y + 18 * u, _grid.Width - 10 * u, _grid.Height - 18 * u);
-        _gridScroll = new Rectangle(_gridRows.Right, _grid.Y, 10 * u, _grid.Height);
+        _gridHeader = new Rectangle(_grid.X + 1, _grid.Y + 1, _grid.Width - 2 - 12 * u, 18 * u);
+        _gridRows = new Rectangle(_grid.X + 1, _gridHeader.Bottom, _grid.Width - 2 - 12 * u, _grid.Bottom - 1 - _gridHeader.Bottom);
+        _gridScroll = new Rectangle(_gridRows.Right, _grid.Y + 1, 12 * u, _grid.Height - 2);
         ClampScroll();
     }
 
@@ -256,19 +505,23 @@ public sealed class LibraryWindow : SkinForm
         ClampScroll();
     }
 
-    (int x, int w)[] ColumnX()
+    /// <summary>Screen x and width of each visible column; the last one takes the space left.</summary>
+    List<(ColDef def, int x, int w)> ColumnX()
     {
-        var cols = Columns;
-        int u = S, total = _gridRows.Width;
-        int fixedW = cols.Sum(c => c.Fixed * u), weights = Math.Max(1, cols.Sum(c => c.Weight));
-        int free = Math.Max(0, total - fixedW);
-        var res = new (int, int)[cols.Length];
+        var cols = Cols();
+        var res = new List<(ColDef, int, int)>(cols.Count);
         int x = _gridRows.X;
-        for (int i = 0; i < cols.Length; i++)
+        // when they don't fit, the wide columns shrink together (narrow ones such as # and Time keep
+        // their width), so none is pushed out of sight
+        const int Narrow = 64;
+        long fixedW = cols.Where(c => c.w <= Narrow).Sum(c => (long)c.w * S);
+        long wide = cols.Where(c => c.w > Narrow).Sum(c => (long)c.w * S);
+        double f = fixedW + wide > _gridRows.Width && wide > 0 ? Math.Max(0.1, (_gridRows.Width - fixedW) / (double)wide) : 1;
+        for (int i = 0; i < cols.Count; i++)
         {
-            int w = cols[i].Fixed > 0 ? cols[i].Fixed * u : free * cols[i].Weight / weights;
-            if (i == cols.Length - 1) w = _gridRows.Right - x;
-            res[i] = (x, w);
+            int w = cols[i].w <= Narrow ? cols[i].w * S : Math.Max(24 * S, (int)(cols[i].w * S * f));
+            if (i == cols.Count - 1) w = Math.Max(w, _gridRows.Right - x);
+            res.Add((cols[i].def, x, w));
             x += w;
         }
         return res;
@@ -276,7 +529,7 @@ public sealed class LibraryWindow : SkinForm
 
     // ---------------------------------------------------------------- drawing
 
-    string TitleText => "RINAMP LIBRARY";
+    const string TitleText = "LIBRARY";
 
     int TitleWidthL()
     {
@@ -288,7 +541,6 @@ public sealed class LibraryWindow : SkinForm
     {
         var sk = App.Skin;
         int ay = IsActive ? 0 : 21;
-        // title bar: corners, fill, and the title's own piece in the middle
         sk.Draw(g, "gen", 0, ay, 25, 20, 0, 0);
         for (int x = 25; x < LW - 25; x += 25) sk.Draw(g, "gen", 104, ay, Math.Min(25, LW - 25 - x), 20, x, 0);
         int tw = TitleWidthL(), tx = (LW - tw) / 2;
@@ -298,7 +550,6 @@ public sealed class LibraryWindow : SkinForm
         sk.Draw(g, "gen", 130, ay, 25, 20, LW - 25, 0);
         if (_closePressed) sk.Draw(g, "gen", 148, 42, 9, 9, LW - 12, 4);
 
-        // sides and bottom
         for (int y = FrameT; y < LH - FrameB; y += 29)
         {
             int h = Math.Min(29, LH - FrameB - y);
@@ -307,147 +558,223 @@ public sealed class LibraryWindow : SkinForm
         }
         for (int x = 125; x < LW - 125; x += 25) sk.Draw(g, "gen", 127, 72, Math.Min(25, LW - 125 - x), 14, x, LH - 14);
         sk.Draw(g, "gen", 0, 42, Math.Min(125, LW / 2 + 1), 14, 0, LH - 14);
-        sk.Draw(g, "gen", 0 + Math.Max(0, 125 - (LW - LW / 2)), 57, Math.Min(125, LW - LW / 2), 14, Math.Max(LW - 125, LW / 2), LH - 14);
+        sk.Draw(g, "gen", Math.Max(0, 125 - (LW - LW / 2)), 57, Math.Min(125, LW - LW / 2), 14, Math.Max(LW - 125, LW / 2), LH - 14);
 
         using var bg = new SolidBrush(sk.Gen.WinBg);
         g.FillRectangle(bg, FrameL, FrameT, LW - FrameL - FrameR, LH - FrameT - FrameB);
     }
 
-    const TextFormatFlags Flags = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis;
+    const TextFormatFlags Flags = TextFormatFlags.PreserveGraphicsClipping | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis;
+    const TextFormatFlags ArrowFlags = TextFormatFlags.PreserveGraphicsClipping | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding;
+
+    /// <summary>A Soranix button: grey-lavender gradient, dark border, light inner edge top-left, dark bottom-right.</summary>
+    void DrawButton(Graphics g, Rectangle r, string text, bool pressed, Font? font = null)
+    {
+        var (c1, c2) = pressed ? (Btn2, Btn1) : (Btn1, Btn2);
+        using (var lg = new System.Drawing.Drawing2D.LinearGradientBrush(r, c1, c2, 90f)) g.FillRectangle(lg, r);
+        using (var p = new Pen(BtnBorder)) g.DrawRectangle(p, r.X, r.Y, r.Width - 1, r.Height - 1);
+        if (!pressed)
+        {
+            using var hi = new Pen(BtnHi);
+            using var lo = new Pen(BtnLo);
+            g.DrawLine(hi, r.X + 1, r.Y + 1, r.Right - 2, r.Y + 1);
+            g.DrawLine(hi, r.X + 1, r.Y + 1, r.X + 1, r.Bottom - 2);
+            g.DrawLine(lo, r.X + 1, r.Bottom - 2, r.Right - 2, r.Bottom - 2);
+            g.DrawLine(lo, r.Right - 2, r.Y + 1, r.Right - 2, r.Bottom - 2);
+        }
+        var tr = pressed ? new Rectangle(r.X + 1, r.Y + 1, r.Width, r.Height) : r;
+        TextRenderer.DrawText(g, text, font ?? _smallBold, tr, Ico, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+    }
+
+    void DrawScroll(Graphics g, Rectangle r, int top, int visible, int count)
+    {
+        using var bg = new SolidBrush(ScrollTrack);
+        using var fg = new SolidBrush(ScrollThumb);
+        g.FillRectangle(bg, r);
+        if (count <= visible) return;
+        int h = Math.Max(16 * S, r.Height * visible / count);
+        int y = r.Y + (int)((long)(r.Height - h) * top / Math.Max(1, count - visible));
+        g.FillRectangle(fg, r.X + 2 * S, y, r.Width - 4 * S, h);
+    }
+
+    string SortLabel() => (_key.Kind is ViewKind.Queue or ViewKind.Playlist ? "List order" : _sort switch
+    {
+        SortBy.Default => "Artist & album",
+        SortBy.Number => "Track number",
+        SortBy.AlbumArtist => "Album artist",
+        SortBy.LastPlayed => "Last played",
+        SortBy.Added => "Recently added",
+        SortBy.Plays => "Most played",
+        SortBy.File => "File name",
+        var x => x.ToString(),
+    } + (_desc ? " ↓" : ""));
 
     protected override void RenderOverlay(Graphics g, int s)
     {
         if (_view == null) return;
         EnsureFonts();
-        var c = App.Skin.Gen;
-        _search.BackColor = c.ItemBg;
-        _search.ForeColor = c.ItemFg;
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
 
-        // window title
-        TextRenderer.DrawText(g, TitleText, _titleFont, new Rectangle(0, 0, ClientSize.Width, FrameT * s), c.WinText,
+        TextRenderer.DrawText(g, TitleText, _titleFont, new Rectangle(0, 0, ClientSize.Width, FrameT * s), App.Skin.Gen.WinText,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
 
-        using var itemBg = new SolidBrush(c.ItemBg);
-        using var selBg = new SolidBrush(c.SelBg);
-        using var headBg = new SolidBrush(c.HeadBg);
-        using var divider = new Pen(c.Divider);
+        using var black = new SolidBrush(Black);
+        using var selBg = new SolidBrush(SelBg);
+        using var hover = new SolidBrush(TreeHover);
 
-        // sidebar
-        TextRenderer.DrawText(g, "Local music", _bold, new Rectangle(_sidePane.X, _sidePane.Y, _sidePane.Width, 18 * s), c.WinText, Flags);
-        g.FillRectangle(itemBg, _sideList.X, _sideList.Y, _sideList.Width + _sideScroll.Width, _sideList.Height);
-        g.DrawRectangle(divider, _sideList.X, _sideList.Y, _sideList.Width + _sideScroll.Width - 1, _sideList.Height - 1);
-        for (int r = 0; r < SideVisible; r++)
+        // ---- sidebar header
+        g.FillRectangle(black, _treeHead);
+        TextRenderer.DrawText(g, "Local player", _bold, new Rectangle(_treeHead.X + 5 * s, _treeHead.Y + 5 * s, _treeHead.Width - 40 * s, 16 * s), Green, Flags);
+
+        // ---- tree
+        g.FillRectangle(black, _sideList.X, _sideList.Y, _sideList.Width + _sideScroll.Width, _sideList.Height);
+        var clip = g.Clip;
+        g.SetClip(_sideList);
+        int y0 = _sideList.Y + 3 * s;
+        for (int r = 0; r < SideVisible + 1; r++)
         {
             int i = _sideTop + r;
             if (i >= _side.Count) break;
             var it = _side[i];
-            var row = new Rectangle(_sideList.X + 1, _sideList.Y + r * RowH, _sideList.Width - 1, RowH);
-            if (it.Key is { } k && k == _key) g.FillRectangle(selBg, row);
-            int x = row.X + (4 + it.Indent * 12) * s;
-            if (it.Node is { Children.Count: > 0 } n)
-                TextRenderer.DrawText(g, _expanded.Contains(n.Path) ? "▾" : "▸", _font, new Rectangle(x - 11 * s, row.Y, 11 * s, row.Height), c.ItemFg, Flags);
-            TextRenderer.DrawText(g, it.Text, it.Header ? _bold : _font, new Rectangle(x, row.Y, row.Right - x - 2 * s, row.Height), c.ItemFg, Flags);
+            var row = new Rectangle(_sideList.X, y0 + r * RowH, _sideList.Width, RowH);
+            bool sel = it.Key is { } k && k == _key;
+            int x = row.X + (6 + it.Level * 12) * s;
+            switch (it.Kind)
+            {
+                case TK.Root:
+                {
+                    using (var line = new Pen(RootLine)) g.DrawLine(line, row.X, row.Bottom - 1, row.Right, row.Bottom - 1);
+                    bool open = !App.S.LibFolded.Contains(it.Root!);
+                    TextRenderer.DrawText(g, open ? "▾" : "▸", _bold, new Rectangle(row.X + 4 * s, row.Y, 14 * s, row.Height), Red, ArrowFlags);
+                    // the open service is white, the other grey
+                    TextRenderer.DrawText(g, it.Text, _bold, new Rectangle(row.X + 18 * s, row.Y, row.Width - 20 * s, row.Height), it.Other ? Grey : Color.White, Flags);
+                    break;
+                }
+                case TK.Group:
+                    TextRenderer.DrawText(g, it.Text, _bold, new Rectangle(x, row.Y, row.Right - x - 2 * s, row.Height), Green, Flags);
+                    break;
+                default:
+                {
+                    if (sel) g.FillRectangle(selBg, row);
+                    else if (i == _sideHover) g.FillRectangle(hover, row);
+                    var col = sel ? Color.White : it.Kind == TK.Action && !it.Other ? Dim : i == _sideHover ? GreyHover : it.Other ? Dim : Grey;
+                    if (it.Node is { } n)
+                    {
+                        bool open = App.S.LibExpanded.Contains(n.Path, StringComparer.OrdinalIgnoreCase);
+                        if (n.Children.Count > 0)
+                            TextRenderer.DrawText(g, open ? "▾" : "▸", _font, new Rectangle(x - 3 * s, row.Y, 14 * s, row.Height), sel ? Color.White : Dim, ArrowFlags);
+                        x += 12 * s;
+                    }
+                    TextRenderer.DrawText(g, it.Text, _font, new Rectangle(x, row.Y, row.Right - x - 4 * s, row.Height), col, Flags);
+                    break;
+                }
+            }
         }
-        DrawScroll(g, _sideScroll, _sideTop, SideVisible, _side.Count, c);
+        g.Clip = clip;
+        DrawScroll(g, _sideScroll, _sideTop, SideVisible, _side.Count);
+        if (_treeFocused && _sink.Focused)
+            using (var p = new Pen(C("#33ff33")) { DashStyle = System.Drawing.Drawing2D.DashStyle.Dot })
+                g.DrawRectangle(p, _sideList.X, _sideList.Y, _sideList.Width + _sideScroll.Width - 1, _sideList.Height - 1);
 
-        // search box and title
-        g.FillRectangle(itemBg, _searchRect);
-        g.DrawRectangle(divider, _searchRect.X, _searchRect.Y, _searchRect.Width - 1, _searchRect.Height - 1);
-        TextRenderer.DrawText(g, _view.Title, _big, new Rectangle(_titleRect.X, _titleRect.Y, _titleRect.Width, 19 * s), c.WinText, Flags);
-        TextRenderer.DrawText(g, _view.Subtitle, _font, new Rectangle(_titleRect.X, _titleRect.Y + 19 * s, _titleRect.Width, 15 * s), c.WinText, Flags);
+        // ---- search bar and view title
+        g.FillRectangle(black, _searchRect);
+        using (var p = new Pen(_search.Focused ? C("#00aa00") : C("#333333"))) g.DrawRectangle(p, _searchRect.X, _searchRect.Y, _searchRect.Width - 1, _searchRect.Height - 1);
+        TextRenderer.DrawText(g, _view.Title, _big, new Rectangle(_titleRect.X, _titleRect.Y, _titleRect.Width, 18 * s), HeadText, Flags);
+        TextRenderer.DrawText(g, _view.Subtitle, _small, new Rectangle(_titleRect.X, _titleRect.Y + 18 * s, _titleRect.Width, 14 * s), SubText, Flags);
 
-        // list
-        g.FillRectangle(itemBg, _grid);
-        g.FillRectangle(headBg, _gridHeader.X, _gridHeader.Y, _grid.Width, _gridHeader.Height);
-        var cols = Columns;
-        var xs = ColumnX();
-        for (int i = 0; i < cols.Length; i++)
+        // ---- the list
+        g.FillRectangle(black, _grid);
+        var cols = ColumnX();
+        using (var lg = new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(_gridHeader.X, _gridHeader.Y - 1, _gridHeader.Width, _gridHeader.Height + 2), Btn1, Btn2, 90f))
+            g.FillRectangle(lg, _gridHeader);
+        g.SetClip(new Rectangle(_gridHeader.X, _gridHeader.Y, _gridHeader.Width, _grid.Bottom - _gridHeader.Y));
+        bool ownOrder = _key.Kind is ViewKind.Queue or ViewKind.Playlist;
+        using (var line = new Pen(Black))
         {
-            var hr = new Rectangle(xs[i].x, _gridHeader.Y, xs[i].w, _gridHeader.Height);
-            string head = cols[i].Head + (_sort != SortBy.Default && _sort == cols[i].Sort ? (_desc ? " ▾" : " ▴") : "");
-            TextRenderer.DrawText(g, head, _bold, Inset(hr, 4 * s), c.HeadText, Flags | (cols[i].Right ? TextFormatFlags.Right : 0));
-            if (i > 0) g.DrawLine(divider, hr.X, hr.Y + 2 * s, hr.X, hr.Bottom - 3 * s);
+            foreach (var (def, x, w) in cols)
+            {
+                var hr = new Rectangle(x, _gridHeader.Y, w, _gridHeader.Height);
+                bool sorted = !ownOrder && _sort != SortBy.Default && _sort == def.Sort;
+                var head = def.Head + (sorted ? (_desc ? " ▾" : " ▴") : "");
+                TextRenderer.DrawText(g, head, _smallBold, Inset(hr, 5 * s), Ico, Flags | (def.Right ? TextFormatFlags.Right : 0));
+                g.DrawLine(line, hr.Right - 1, hr.Y, hr.Right - 1, hr.Bottom - 1);
+            }
+            g.DrawLine(line, _gridHeader.X, _gridHeader.Bottom - 1, _gridHeader.Right, _gridHeader.Bottom - 1);
         }
 
         var current = App.Pl.CurrentItem?.Path;
-        int queuePos = App.Pl.Current;
-        for (int r = 0; r < VisibleRows; r++)
+        g.SetClip(_gridRows);
+        for (int r = 0; r < VisibleRows + 1; r++)
         {
             int i = _top + r;
             if (i >= _view.Count) break;
             var row = new Rectangle(_gridRows.X, _gridRows.Y + r * RowH, _gridRows.Width, RowH);
-            if (_sel.Contains(i)) g.FillRectangle(selBg, row);
-            string[] cells;
+            if (row.Y >= _gridRows.Bottom) break;
+            bool sel = _sel.Contains(i);
+            if (sel) g.FillRectangle(selBg, row);
             bool playing = false;
+            Track? t = null;
+            GroupRow? gr = null;
             if (_view.Songs is { } songs)
             {
-                var t = songs[i];
-                playing = _key.Kind == ViewKind.Queue ? i == queuePos : current != null && string.Equals(t.Path, current, StringComparison.OrdinalIgnoreCase);
-                string num = _key.Kind == ViewKind.Album && t.TrackNo > 0 ? t.TrackNo.ToString() : (i + 1).ToString();
-                cells = new[] { playing ? "▶ " + num : num, t.Title, t.Artist, t.Album, t.DurationMs > 0 ? LibraryViews.FormatTime(t.DurationMs) : "" };
+                t = songs[i];
+                playing = _key.Kind == ViewKind.Queue ? i == App.Pl.Current : current != null && string.Equals(t.Path, current, StringComparison.OrdinalIgnoreCase);
             }
-            else
+            else gr = _view.Groups![i];
+            var color = sel || playing ? Color.White : Green;
+            foreach (var (def, x, w) in cols)
             {
-                var gr = _view.Groups![i];
-                string time = LibraryViews.FormatLong(gr.DurationMs);
-                cells = _key.Kind switch
-                {
-                    ViewKind.Albums => new[] { gr.Name, gr.Sub, gr.Year > 0 ? gr.Year.ToString() : "", gr.Count.ToString("N0"), time },
-                    ViewKind.Artists => new[] { gr.Name, gr.Sub, gr.Count.ToString("N0"), time },
-                    _ => new[] { gr.Name, gr.Count.ToString("N0"), time },
-                };
+                var text = t != null ? def.Song?.Invoke(this, t, i) ?? "" : def.Group?.Invoke(gr!) ?? "";
+                TextRenderer.DrawText(g, text, _font, Inset(new Rectangle(x, row.Y, w, row.Height), 5 * s), color, Flags | (def.Right ? TextFormatFlags.Right : 0));
             }
-            var font = playing ? _bold : _font;
-            for (int k = 0; k < cols.Length && k < cells.Length; k++)
-                TextRenderer.DrawText(g, cells[k], font, Inset(new Rectangle(xs[k].x, row.Y, xs[k].w, row.Height), 4 * s), c.ItemFg,
-                    Flags | (cols[k].Right ? TextFormatFlags.Right : 0));
-            if (i == _focus && ContainsFocus && !_search.Focused)
-                using (var pen = new Pen(c.ItemFg) { DashStyle = System.Drawing.Drawing2D.DashStyle.Dot })
+            if (i == _focus && _sink.Focused && !_treeFocused)
+                using (var pen = new Pen(color) { DashStyle = System.Drawing.Drawing2D.DashStyle.Dot })
                     g.DrawRectangle(pen, row.X, row.Y, row.Width - 1, row.Height - 1);
         }
         if (_view.Count == 0)
         {
-            string msg = App.S.LibraryFolders.Count == 0 ? "Add a music folder to see your songs here."
-                : App.Library.Scanning ? "Looking for your music..." : "Nothing here.";
-            TextRenderer.DrawText(g, msg, _font, Inset(_gridRows, 8 * s), c.ItemFg, Flags | TextFormatFlags.HorizontalCenter);
+            string msg = App.S.LibraryFolders.Count == 0 && IsLibraryList ? "Add a music folder to see your songs here."
+                : App.Library.Scanning && IsLibraryList ? "Looking for your music..."
+                : _key.Kind == ViewKind.Playlist ? "This playlist is empty: right-click songs → Add to My playlists."
+                : _key.Kind == ViewKind.Favorites ? "No favorites yet: right-click songs → Add to Favorites."
+                : "Nothing here.";
+            TextRenderer.DrawText(g, msg, _font, Inset(new Rectangle(_gridRows.X, _gridRows.Y + 6 * s, _gridRows.Width, RowH * 2), 10 * s), SubText, Flags);
         }
-        g.DrawRectangle(divider, _grid.X, _grid.Y, _grid.Width - 1, _grid.Height - 1);
-        DrawScroll(g, _gridScroll, _top, VisibleRows, _view.Count, c);
 
-        // buttons
-        // genex's button text colour is meant for a light face (classic grey) or a dark one: pick the face to match
-        bool darkText = c.ButtonText.GetBrightness() < 0.5f;
-        var face = Blend(c.WinBg, darkText ? Color.White : Color.Black, 0.55f);
+        // a column being moved: where it will go
+        if (_drag == Drag.ColMove && _dragCol < cols.Count)
+        {
+            g.SetClip(new Rectangle(_gridHeader.X, _gridHeader.Y, _gridHeader.Width, _grid.Bottom - _gridHeader.Y));
+            int ix = _dragColTarget >= cols.Count ? cols[^1].x + cols[^1].w - 2 * s : cols[_dragColTarget].x;
+            using var p = new Pen(C("#33ff33"), 2 * s);
+            g.DrawLine(p, ix, _gridHeader.Y, ix, _gridHeader.Bottom + RowH);
+            var hr = new Rectangle(_dragX - Math.Min(cols[_dragCol].w, 160 * s) / 2, _gridHeader.Y, Math.Min(cols[_dragCol].w, 160 * s), _gridHeader.Height);
+            using var ghost = new SolidBrush(Color.FromArgb(170, Btn1));
+            g.FillRectangle(ghost, hr);
+            TextRenderer.DrawText(g, cols[_dragCol].def.Head, _smallBold, Inset(hr, 5 * s), Ico, Flags);
+        }
+        g.Clip = clip;
+        DrawScroll(g, _gridScroll, _top, VisibleRows, _view.Count);
+
+        // ---- buttons
         foreach (var (r, id, text) in _buttons)
         {
-            using var b = new SolidBrush(_pressed == id ? Blend(face, c.WinBg, 0.5f) : face);
-            g.FillRectangle(b, r);
-            g.DrawRectangle(divider, r.X, r.Y, r.Width - 1, r.Height - 1);
-            var label = id == "rescan" ? (App.Library.Scanning ? "Stop scan" : "Rescan") : text;
-            TextRenderer.DrawText(g, label, _bold, r, c.ButtonText, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            var label = id switch
+            {
+                "rescan" => App.Library.Scanning ? "■" : "⟳",
+                "sort" => "Sort: " + SortLabel() + " ▾",
+                _ => text,
+            };
+            DrawButton(g, r, label, _pressed == id, font: id is "rescan" or "back" ? _bold : null);
         }
 
-        // status: scan progress, else the number of rows
+        // ---- status: a message, scan progress, or the count
         var st = App.Library.LastStatus;
-        string status = App.Library.Scanning
-            ? (st.Total > 0 ? $"{st.Phase}: {st.Done:N0} / {st.Total:N0}" : $"{st.Phase}: {st.Done:N0} files")
-            : _sel.Count > 1 ? $"{_sel.Count:N0} of {_view.Count:N0} selected" : $"{_view.Count:N0} items";
-        TextRenderer.DrawText(g, status, _font, _status, c.WinText, Flags | TextFormatFlags.Right);
+        string status = _flash
+            ?? (App.Library.Scanning ? (st.Total > 0 ? $"{st.Phase}: {st.Done:N0} / {st.Total:N0}" : $"{st.Phase}: {st.Done:N0} files")
+            : _sel.Count > 1 ? $"{_sel.Count:N0} of {_view.Count:N0} selected" : $"{_view.Count:N0} items");
+        TextRenderer.DrawText(g, status, _small, _status, SubText, Flags | TextFormatFlags.Right);
     }
-
-    void DrawScroll(Graphics g, Rectangle r, int top, int visible, int count, GenColors c)
-    {
-        using var bg = new SolidBrush(c.ScrollBg);
-        using var fg = new SolidBrush(c.ScrollFg);
-        g.FillRectangle(bg, r);
-        if (count <= visible) return;
-        int h = Math.Max(14 * S, r.Height * visible / count);
-        int y = r.Y + (int)((long)(r.Height - h) * top / Math.Max(1, count - visible));
-        g.FillRectangle(fg, r.X + 2 * S, y, r.Width - 4 * S, h);
-    }
-
-    static Color Blend(Color a, Color b, float t) =>
-        Color.FromArgb((int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
 
     static Rectangle Inset(Rectangle r, int dx) => new(r.X + dx, r.Y, Math.Max(0, r.Width - 2 * dx), r.Height);
 
@@ -456,19 +783,51 @@ public sealed class LibraryWindow : SkinForm
     Rectangle CloseRect => new(ClientSize.Width - 13 * S, 3 * S, 11 * S, 11 * S);
     Rectangle GripRect => new(ClientSize.Width - 14 * S, ClientSize.Height - 14 * S, 14 * S, 14 * S);
 
+    int SideAt(Point p)
+    {
+        if (p.Y < _sideList.Y + 3 * S) return -1;
+        int i = _sideTop + (p.Y - _sideList.Y - 3 * S) / RowH;
+        return i < _side.Count ? i : -1;
+    }
+
+    int RowAt(Point p)
+    {
+        if (p.Y < _gridRows.Y) return -1;
+        int i = _top + (p.Y - _gridRows.Y) / RowH;
+        return i < (_view?.Count ?? 0) ? i : -1;
+    }
+
+    /// <summary>The column whose right edge is under x (for resizing), or -1.</summary>
+    int ColEdgeAt(int x)
+    {
+        var cols = ColumnX();
+        for (int i = 0; i < cols.Count - 1; i++)
+            if (Math.Abs(cols[i].x + cols[i].w - x) <= 4 * S) return i;
+        return -1;
+    }
+
+    int ColAt(int x)
+    {
+        var cols = ColumnX();
+        for (int i = 0; i < cols.Count; i++) if (x >= cols[i].x && x < cols[i].x + cols[i].w) return i;
+        return -1;
+    }
+
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
         var p = e.Location;
-        if (!_search.Focused || !_searchRect.Contains(p)) Focus();
+        if (!_searchRect.Contains(p)) { _treeFocused = _sideList.Contains(p); _sink.Focus(); }
 
         if (e.Button == MouseButtons.Right)
         {
             if (_gridRows.Contains(p) && RowAt(p) is var ri && ri >= 0)
             {
                 if (!_sel.Contains(ri)) { _sel.Clear(); _sel.Add(ri); _focus = _anchor = ri; Invalidate(); }
-                ShowMore(Cursor.Position);
+                ShowRowMenu(Cursor.Position);
             }
+            else if (_gridHeader.Contains(p)) ShowColumnsMenu(Cursor.Position);
+            else if (_sideList.Contains(p) && SideAt(p) is var si && si >= 0) ShowSideMenu(_side[si], Cursor.Position);
             else if (p.Y < FrameT * S) App.ShowMainMenu(this, Cursor.Position);
             return;
         }
@@ -480,13 +839,28 @@ public sealed class LibraryWindow : SkinForm
             else BeginMove();
             return;
         }
-        if (GripRect.Contains(p)) { _resizing = true; _resStart = Cursor.Position; _resSize = new Size(LW, LH); return; }
+        if (GripRect.Contains(p)) { _drag = Drag.Resize; _dragStart = Cursor.Position; _resSize = new Size(LW, LH); return; }
         foreach (var (r, id, _) in _buttons)
             if (r.Contains(p)) { _pressed = id; Invalidate(r); return; }
-        if (_gridScroll.Contains(p)) { _dragGridScroll = true; ScrollGridTo(p.Y); return; }
-        if (_sideScroll.Contains(p)) { _dragSideScroll = true; ScrollSideTo(p.Y); return; }
+        if (_split.Contains(p)) { _drag = Drag.Split; _dragStart = p; _dragColW = _treeCol.Width / S; return; }
+        if (_gridScroll.Contains(p)) { _drag = Drag.GridScroll; ScrollGridTo(p.Y); return; }
+        if (_sideScroll.Contains(p)) { _drag = Drag.SideScroll; ScrollSideTo(p.Y); return; }
         if (_sideList.Contains(p)) { ClickSide(p, e.Clicks >= 2); return; }
-        if (_gridHeader.Contains(p)) { ClickHeader(p); return; }
+        if (_gridHeader.Contains(p))
+        {
+            int edge = ColEdgeAt(p.X);
+            if (edge >= 0)
+            {
+                // from here on the widths are the ones shown
+                var shown = ColumnX();
+                SaveCols(shown.Select(c => (c.def, Math.Max(16, c.w / S))).ToList());
+                _drag = Drag.ColResize; _dragCol = edge; _dragStart = p; _dragColW = shown[edge].w / S;
+                return;
+            }
+            int c = ColAt(p.X);
+            if (c >= 0) { _drag = Drag.ColPress; _dragCol = c; _dragStart = p; _dragX = p.X; _dragColTarget = c; }
+            return;
+        }
         if (_gridRows.Contains(p)) { ClickRow(RowAt(p), e.Clicks >= 2); return; }
         if (!_content.Contains(p)) BeginMove();   // the frame's edges move the window
     }
@@ -494,22 +868,86 @@ public sealed class LibraryWindow : SkinForm
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        if (_resizing)
+        var p = e.Location;
+        switch (_drag)
         {
-            var cpos = Cursor.Position;
-            int w = Math.Max(MinW, _resSize.Width + (cpos.X - _resStart.X) / S);
-            int h = Math.Max(MinH, _resSize.Height + (cpos.Y - _resStart.Y) / S);
-            if (w != LW || h != LH) { SetLogicalSize(w, h); App.S.LibW = w; App.S.LibH = h; }
+            case Drag.Resize:
+            {
+                var c = Cursor.Position;
+                int w = Math.Max(MinW, _resSize.Width + (c.X - _dragStart.X) / S);
+                int h = Math.Max(MinH, _resSize.Height + (c.Y - _dragStart.Y) / S);
+                if (w != LW || h != LH) { SetLogicalSize(w, h); App.S.LibW = w; App.S.LibH = h; }
+                break;
+            }
+            case Drag.Split:
+            {
+                int v = Math.Max(130, _dragColW + (p.X - _dragStart.X) / S);
+                if (v != App.S.LibSplit) { App.S.LibSplit = v; DoLayout(); Invalidate(); }
+                break;
+            }
+            case Drag.GridScroll: ScrollGridTo(p.Y); break;
+            case Drag.SideScroll: ScrollSideTo(p.Y); break;
+            case Drag.ColResize:
+            {
+                var cols = Cols();
+                int w = Math.Max(16, _dragColW + (p.X - _dragStart.X) / S);
+                if (_dragCol < cols.Count && cols[_dragCol].w != w) { cols[_dragCol] = (cols[_dragCol].def, w); SaveCols(cols); Invalidate(); }
+                break;
+            }
+            case Drag.ColPress:
+                if (Math.Abs(p.X - _dragStart.X) <= 6 * S) break;
+                _drag = Drag.ColMove;
+                goto case Drag.ColMove;
+            case Drag.ColMove:
+            {
+                _dragX = p.X;
+                var cols = ColumnX();
+                int t = cols.Count;
+                for (int i = 0; i < cols.Count; i++) if (p.X < cols[i].x + cols[i].w / 2) { t = i; break; }
+                _dragColTarget = t;
+                Invalidate();
+                break;
+            }
         }
-        else if (_dragGridScroll) ScrollGridTo(e.Y);
-        else if (_dragSideScroll) ScrollSideTo(e.Y);
-        Cursor = GripRect.Contains(e.Location) || _resizing ? Cursors.SizeNWSE : Cursors.Default;
+
+        // hover in the tree; the right cursor for each place
+        int hov = _drag == Drag.None && _sideList.Contains(p) ? SideAt(p) : -1;
+        if (hov >= 0 && _side[hov].Kind is TK.Group or TK.Root) hov = -1;
+        if (hov != _sideHover) { _sideHover = hov; Invalidate(); }
+        Cursor = _drag == Drag.Resize || GripRect.Contains(p) ? Cursors.SizeNWSE
+            : _drag is Drag.Split or Drag.ColResize || _split.Contains(p) || (_gridHeader.Contains(p) && ColEdgeAt(p.X) >= 0) ? Cursors.VSplit
+            : Cursors.Default;
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (_sideHover >= 0) { _sideHover = -1; Invalidate(); }
     }
 
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
-        _resizing = _dragGridScroll = _dragSideScroll = false;
+        var drag = _drag;
+        _drag = Drag.None;
+        if (drag is Drag.Resize or Drag.Split or Drag.ColResize) App.SaveLayout();
+        if (drag == Drag.ColPress) { ClickHeader(_dragCol); return; }
+        if (drag == Drag.ColMove)
+        {
+            var cols = Cols();
+            int to = _dragColTarget > _dragCol ? _dragColTarget - 1 : _dragColTarget;
+            if (_dragCol < cols.Count && to != _dragCol)
+            {
+                var c = cols[_dragCol];
+                cols.RemoveAt(_dragCol);
+                cols.Insert(Math.Clamp(to, 0, cols.Count), c);
+                SaveCols(cols);
+                App.SaveLayout();
+            }
+            Invalidate();
+            return;
+        }
+        if (drag != Drag.None) return;
         if (_closePressed)
         {
             _closePressed = false;
@@ -524,13 +962,19 @@ public sealed class LibraryWindow : SkinForm
         var btn = _buttons.First(b => b.id == id).r;
         switch (id)
         {
-            case "addfolder": App.AddLibraryFolderDialog(); break;
-            case "rescan": if (App.Library.Scanning) App.Library.CancelScan(); else App.RescanLibrary(); break;
+            case "addfolder": App.AddLibraryFolderDialog(this); break;
+            case "openfiles": App.OpenFilesDialog(replace: false); break;
+            case "rescan":
+                if (App.Library.Scanning) App.Library.CancelScan();
+                else { Flash("Rescanning local music..."); App.RescanLibrary(); }
+                break;
+            case "sort": ShowSortMenu(PointToScreen(new Point(btn.X, btn.Bottom))); break;
             case "back": GoBack(); break;
+            case "help": ShowSearchHelp(); break;
             case "np": App.ShowNowPlaying(); break;
             case "play": PlaySelection(); break;
-            case "enqueue": App.Enqueue(SelectedOrAll()); break;
-            case "more": ShowMore(PointToScreen(new Point(btn.X, btn.Bottom))); break;
+            case "enqueue": Enqueue(SelectedOrAll()); break;
+            case "more": ShowRowMenu(PointToScreen(new Point(btn.X, btn.Bottom)), more: true); break;
         }
     }
 
@@ -538,12 +982,10 @@ public sealed class LibraryWindow : SkinForm
     {
         base.OnMouseWheel(e);
         int d = -Math.Sign(e.Delta) * 3;
-        if (_sidePane.Contains(e.Location)) _sideTop += d; else _top += d;
+        if (_treeCol.Contains(e.Location)) _sideTop += d; else _top += d;
         ClampScroll();
         Invalidate();
     }
-
-    int RowAt(Point p) => p.Y < _gridRows.Y ? -1 : _top + (p.Y - _gridRows.Y) / RowH is var i && i < (_view?.Count ?? 0) ? i : -1;
 
     void ScrollGridTo(int y)
     {
@@ -562,21 +1004,46 @@ public sealed class LibraryWindow : SkinForm
         Invalidate();
     }
 
+    void ToggleFold(string root)
+    {
+        if (!App.S.LibFolded.Remove(root)) App.S.LibFolded.Add(root);
+        BuildSide(); ClampScroll(); Invalidate();
+    }
+
+    void ToggleExpand(string path)
+    {
+        var list = App.S.LibExpanded;
+        int i = list.FindIndex(x => string.Equals(x, path, StringComparison.OrdinalIgnoreCase));
+        if (i >= 0) list.RemoveAt(i); else list.Add(path);
+        BuildSide(); ClampScroll(); Invalidate();
+    }
+
     void ClickSide(Point p, bool dbl)
     {
-        int i = _sideTop + (p.Y - _sideList.Y) / RowH;
-        if (i < 0 || i >= _side.Count) return;
+        int i = SideAt(p);
+        if (i < 0) return;
         var it = _side[i];
-        if (it.Action == "addfolder") { App.AddLibraryFolderDialog(); return; }
-        if (it.Node is { Children.Count: > 0 } n)
+        bool arrow = it.Node is { Children.Count: > 0 } && p.X < _sideList.X + (6 + it.Level * 12 + 11) * S;
+        ActivateSide(i, dbl, arrow);
+    }
+
+    void ActivateSide(int i, bool dbl = false, bool arrowClick = false)
+    {
+        var it = _side[i];
+        switch (it.Kind)
         {
-            int arrowRight = _sideList.X + (4 + it.Indent * 12) * S;
-            if (p.X < arrowRight || dbl)
-            {
-                if (!_expanded.Remove(n.Path)) _expanded.Add(n.Path);
-                BuildSide(); ClampScroll(); Invalidate();
-                if (p.X < arrowRight) return;
-            }
+            case TK.Root: ToggleFold(it.Root!); return;
+            case TK.Group: return;
+            case TK.Action:
+                if (it.Action == "addfolder") App.AddLibraryFolderDialog(this);
+                else if (it.Action == "newpl") App.NewPlaylistWith(Array.Empty<Track>(), this);
+                else if (it.Action == "ytm") Flash("YouTube Music comes in a later stage of Rinamp");
+                return;
+        }
+        if (it.Node is { Children.Count: > 0 } n && (arrowClick || dbl))
+        {
+            ToggleExpand(n.Path);
+            if (arrowClick) return;
         }
         if (it.Key is { } k)
         {
@@ -585,18 +1052,16 @@ public sealed class LibraryWindow : SkinForm
         }
     }
 
-    void ClickHeader(Point p)
+    void ClickHeader(int col)
     {
-        var xs = ColumnX();
-        var cols = Columns;
-        for (int i = 0; i < cols.Length; i++)
-        {
-            if (p.X < xs[i].x || p.X >= xs[i].x + xs[i].w) continue;
-            if (_key.Kind == ViewKind.Queue) return;   // the queue keeps its order
-            if (_sort == cols[i].Sort) _desc = !_desc; else { _sort = cols[i].Sort; _desc = false; }
-            Rebuild();
-            return;
-        }
+        if (_key.Kind is ViewKind.Queue or ViewKind.Playlist) return;   // their own order
+        var cols = Cols();
+        if (col >= cols.Count) return;
+        var def = cols[col].def;
+        if (def.Sort == SortBy.Default && def.Id != "name") return;
+        if (_sort == def.Sort) _desc = !_desc; else { _sort = def.Sort; _desc = false; }
+        SaveSort();
+        Rebuild();
     }
 
     void ClickRow(int i, bool dbl)
@@ -627,84 +1092,379 @@ public sealed class LibraryWindow : SkinForm
             _sel.Clear();
             for (int k = Math.Min(_anchor, to); k <= Math.Max(_anchor, to); k++) _sel.Add(k);
         }
-        else { _sel.Clear(); _sel.Add(to); _anchor = to; }
+        else if ((ModifierKeys & Keys.Control) == 0) { _sel.Clear(); _sel.Add(to); _anchor = to; }
         _focus = to;
         EnsureVisible(to);
         Invalidate();
     }
 
+    void MoveSide(int delta)
+    {
+        int i = _side.FindIndex(t => t.Key is { } k && k == _key);
+        int step = Math.Sign(delta);
+        int j = i < 0 ? 0 : i;
+        for (int n = Math.Abs(delta); n > 0;)
+        {
+            int next = j + step;
+            if (next < 0 || next >= _side.Count) break;
+            j = next;
+            if (_side[j].Key != null) n--;
+        }
+        if (j != i && _side[j].Key is { } key) Navigate(key);
+    }
+
     protected override void OnKeyDown(KeyEventArgs e)
     {
         if (_search.Focused) { base.OnKeyDown(e); return; }
-        int f = _focus < 0 ? 0 : _focus;
         bool handled = true;
-        switch (e.KeyCode)
+        if (_treeFocused)
         {
-            case Keys.Up when !e.Alt: MoveFocus(f - 1); break;
-            case Keys.Down when !e.Alt: MoveFocus(_focus < 0 ? 0 : f + 1); break;
-            case Keys.PageUp: MoveFocus(f - VisibleRows); break;
-            case Keys.PageDown: MoveFocus(f + VisibleRows); break;
-            case Keys.Home when !e.Alt: MoveFocus(0); break;
-            case Keys.End when !e.Alt: MoveFocus(int.MaxValue); break;
-            case Keys.Enter: OpenRow(_focus); break;
-            case Keys.Back: GoBack(); break;
-            case Keys.Delete when _key.Kind == ViewKind.Queue: App.RemoveFromQueue(_sel); _sel.Clear(); break;
-            case Keys.A when e.Control: for (int i = 0; i < (_view?.Count ?? 0); i++) _sel.Add(i); Invalidate(); break;
-            case Keys.F when e.Control: _search.Focus(); _search.SelectAll(); break;
-            default: handled = false; break;
+            int i = _side.FindIndex(t => t.Key is { } k && k == _key);
+            var node = i >= 0 ? _side[i].Node : null;
+            bool open = node != null && App.S.LibExpanded.Contains(node.Path, StringComparer.OrdinalIgnoreCase);
+            switch (e.KeyCode)
+            {
+                case Keys.Up: MoveSide(-1); break;
+                case Keys.Down: MoveSide(1); break;
+                case Keys.PageUp: MoveSide(-SideVisible); break;
+                case Keys.PageDown: MoveSide(SideVisible); break;
+                case Keys.Home when !e.Alt: MoveSide(-_side.Count); break;
+                case Keys.End when !e.Alt: MoveSide(_side.Count); break;
+                case Keys.Right when node is { Children.Count: > 0 } && !open: ToggleExpand(node.Path); break;
+                case Keys.Left when node != null && open: ToggleExpand(node.Path); break;
+                case Keys.Enter: _treeFocused = false; MoveFocus(Math.Max(0, _focus)); break;
+                default: handled = false; break;
+            }
+        }
+        else
+        {
+            int f = _focus < 0 ? 0 : _focus;
+            switch (e.KeyCode)
+            {
+                case Keys.Up when !e.Alt: MoveFocus(_focus < 0 ? 0 : f - 1); break;
+                case Keys.Down when !e.Alt: MoveFocus(_focus < 0 ? 0 : f + 1); break;
+                case Keys.PageUp: MoveFocus(f - VisibleRows); break;
+                case Keys.PageDown: MoveFocus(_focus < 0 ? VisibleRows - 1 : f + VisibleRows); break;
+                case Keys.Home when !e.Alt: MoveFocus(0); break;
+                case Keys.End when !e.Alt: MoveFocus(int.MaxValue); break;
+                case Keys.Space when e.Control: if (_focus >= 0) { if (!_sel.Remove(_focus)) _sel.Add(_focus); Invalidate(); } break;
+                case Keys.Enter: if (_sel.Count > 1) PlaySelection(); else OpenRow(f); break;
+                case Keys.Back: GoBack(); break;
+                case Keys.Delete: RemoveSelected(); break;
+                case Keys.A when e.Control && !e.Alt:
+                    for (int i = 0; i < (_view?.Count ?? 0); i++) _sel.Add(i);
+                    if (_focus < 0 && _sel.Count > 0) _focus = _anchor = 0;
+                    Invalidate();
+                    break;
+                case Keys.C when e.Control: CopyArtistTitle(Selected()); break;
+                case Keys.Q when !e.Control && !e.Alt: AddToQueue(Selected()); break;
+                case Keys.E when !e.Control && !e.Alt: Enqueue(Selected()); break;
+                case Keys.M when !e.Control && !e.Alt: ShowMyPlaylistsMenu(); break;
+                case Keys.T when !e.Control && !e.Alt: ShowSleepMenu(); break;
+                case Keys.L when !e.Control && !e.Alt && !e.Shift && IsSongList: App.ToggleFavorite(Selected()); break;
+                case Keys.A when e.Alt: GoArtist(Selected().FirstOrDefault()); break;
+                case Keys.A when !e.Control && !e.Shift && IsSongList: GoAlbum(Selected().FirstOrDefault()); break;
+                case Keys.F when e.Control: _search.Focus(); _search.SelectAll(); break;
+                case Keys.F5: App.RescanLibrary(); break;
+                default: handled = false; break;
+            }
         }
         if (handled) { e.Handled = true; e.SuppressKeyPress = true; return; }
-        base.OnKeyDown(e);
+        base.OnKeyDown(e);   // the player's keys (X, C, V, B...)
     }
 
-    // ---------------------------------------------------------------- menus
-
-    void ShowMore(Point screen)
+    protected override bool ProcessDialogKey(Keys keyData)
     {
-        var m = new ContextMenuStrip();
-        var items = m.Items;
-        bool songs = _view?.Songs != null;
-        items.Add("Play", null, (_, _) => PlaySelection());
-        items.Add("Play next", null, (_, _) => App.PlayNext(SelectedOrAll()));
-        items.Add("Enqueue", null, (_, _) => App.Enqueue(SelectedOrAll()));
-        items.Add("Shuffle play", null, (_, _) =>
+        // Tab switches between the sidebar and the list instead of moving the focus to the search box
+        if ((keyData & Keys.KeyCode) == Keys.Tab && _sink.Focused) { _treeFocused = !_treeFocused; Invalidate(); return true; }
+        return base.ProcessDialogKey(keyData);
+    }
+
+    // ---------------------------------------------------------------- actions
+
+    void Enqueue(List<Track> t)
+    {
+        if (t.Count == 0) return;
+        App.Enqueue(t);
+        Flash(t.Count == 1 ? "Added 1 song to the Rinamp playlist" : $"Added {t.Count:N0} songs to the Rinamp playlist");
+    }
+
+    void AddToQueue(List<Track> t)
+    {
+        if (t.Count == 0) return;
+        App.AddToQueue(t);
+        Flash(t.Count == 1 ? "1 song plays next" : $"{t.Count:N0} songs play next");
+    }
+
+    void CopyArtistTitle(List<Track> t)
+    {
+        if (t.Count == 0) return;
+        App.CopyText(string.Join(Environment.NewLine, t.Select(x => x.Artist.Length > 0 ? $"{x.Artist} - {x.Title}" : x.Title)));
+        Flash("Copied");
+    }
+
+    void GoAlbum(Track? t)
+    {
+        if (t == null) return;
+        var a = LibraryViews.Albums(App.Library).Of(t);
+        if (a != null) Navigate(new ViewKey(ViewKind.Album, a.Id));
+    }
+
+    void GoArtist(Track? t)
+    {
+        if (t == null) return;
+        var who = t.Artist.Length > 0 ? t.Artist : t.GroupArtist;
+        if (who.Length > 0) Navigate(new ViewKey(ViewKind.Artist, who));
+    }
+
+    static ToolStripMenuItem Mi(string text, Action click, string? keys = null, bool enabled = true, bool check = false)
+    {
+        var i = new ToolStripMenuItem(text, null, (_, _) => click()) { Enabled = enabled, Checked = check };
+        if (keys != null) i.ShortcutKeyDisplayString = keys;
+        return i;
+    }
+
+    static ToolStripMenuItem Sub(string text, string? keys, params ToolStripItem[] items)
+    {
+        var m = new ToolStripMenuItem(text);
+        if (keys != null) m.ShortcutKeyDisplayString = keys;
+        m.DropDownItems.AddRange(items);
+        return m;
+    }
+
+    ToolStripItem[] MyPlaylistItems(List<Track> tracks)
+    {
+        var list = new List<ToolStripItem> { Mi("New playlist...", () => App.NewPlaylistWith(tracks, this)) };
+        var names = MyPlaylists.Names();
+        if (names.Count > 0) list.Add(new ToolStripSeparator());
+        foreach (var n in names)
         {
-            var l = SelectedOrAll();
-            Random.Shared.Shuffle(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(l));
-            if (l.Count > 0) App.PlayTracks(l, 0);
-        });
-        if (songs && _focus >= 0 && _focus < _view!.Count)
-        {
-            var t = _view.Songs![_focus];
-            items.Add(new ToolStripSeparator());
-            items.Add("Go to album", null, (_, _) => Navigate(new ViewKey(ViewKind.Album, LibraryViews.AlbumKey(t))));
-            items.Add("Go to artist", null, (_, _) => Navigate(new ViewKey(ViewKind.Artist, t.GroupArtist)));
-            items.Add("Show in folder", null, (_, _) => App.ShowInFolder(t.Path));
+            var name = n;
+            list.Add(Mi(name, () =>
+            {
+                MyPlaylists.Add(name, tracks);
+                Flash(tracks.Count == 1 ? $"Added 1 song to {name}" : $"Added {tracks.Count:N0} songs to {name}");
+            }, enabled: tracks.Count > 0));
         }
-        if (_key.Kind == ViewKind.Queue)
-        {
-            items.Add(new ToolStripSeparator());
-            items.Add("Remove from Now playing", null, (_, _) => { App.RemoveFromQueue(_sel); _sel.Clear(); });
-            items.Add("Clear Now playing", null, (_, _) => App.ClearQueue());
-            items.Add("Save as playlist...", null, (_, _) => App.SaveQueueDialog());
-        }
-        if (_key.Kind == ViewKind.Folder && App.S.LibraryFolders.Any(r => string.Equals(r.TrimEnd('\\', '/'), _key.Arg, StringComparison.OrdinalIgnoreCase)))
-        {
-            items.Add(new ToolStripSeparator());
-            var root = _key.Arg;
-            items.Add("Remove this music folder", null, (_, _) => { App.RemoveLibraryFolder(root); Navigate(new ViewKey(ViewKind.AllSongs)); });
-        }
-        items.Add(new ToolStripSeparator());
-        items.Add("Rescan music folders", null, (_, _) => App.RescanLibrary());
-        items.Add("Read all tags again", null, (_, _) => App.RescanLibrary(force: true));
+        return list.ToArray();
+    }
+
+    void Show(ContextMenuStrip m, Point screen)
+    {
         m.Closed += (_, _) => BeginInvoke(m.Dispose);
         m.Show(screen);
+    }
+
+    Point MenuPoint()
+    {
+        int row = _focus >= _top && _focus < _top + VisibleRows ? _focus - _top : 0;
+        return PointToScreen(new Point(_gridRows.X + 40 * S, _gridRows.Y + (row + 1) * RowH));
+    }
+
+    void ShowMyPlaylistsMenu()
+    {
+        var m = new ContextMenuStrip();
+        m.Items.AddRange(MyPlaylistItems(Selected()));
+        Show(m, MenuPoint());
+    }
+
+    void ShowSleepMenu()
+    {
+        var m = new ContextMenuStrip();
+        m.Items.AddRange(App.SleepMenuItems());
+        Show(m, MenuPoint());
+    }
+
+    /// <summary>The song menu, as Soranix's for local songs (also the More button's).</summary>
+    void ShowRowMenu(Point screen, bool more = false)
+    {
+        if (_view == null) return;
+        var m = new ContextMenuStrip();
+        var items = m.Items;
+        if (_view.Groups != null)
+        {
+            // an album, artist, genre or year: Soranix's container menu
+            var tracks = _sel.Count > 0 ? Selected() : SelectedOrAll();
+            var rows = SelRows();
+            items.Add(Mi("Open", () => OpenRow(rows[0]), "Enter", rows.Count == 1));
+            items.Add(Mi("Play", () => App.PlayTracks(tracks, 0), enabled: tracks.Count > 0));
+            items.Add(Mi("Shuffle play", () => ShufflePlay(tracks), enabled: tracks.Count > 0));
+            items.Add(Mi("Add to queue", () => AddToQueue(tracks), "Q", tracks.Count > 0));
+            items.Add(Mi("Add to Rinamp playlist", () => Enqueue(tracks), "E", tracks.Count > 0));
+            items.Add(Sub("Add to My playlists", "M", MyPlaylistItems(tracks)));
+            items.Add(new ToolStripSeparator());
+            items.Add(Sub("Share", "S", Mi("Copy names", () => { App.CopyText(string.Join(Environment.NewLine, rows.Select(r => _view.Groups[r].Name))); Flash("Copied"); }, enabled: rows.Count > 0)));
+        }
+        else
+        {
+            var tracks = _sel.Count > 0 || !more ? Selected() : SelectedOrAll();
+            var one = tracks.Count == 1 ? tracks[0] : null;
+            bool any = tracks.Count > 0;
+            var inLib = tracks.Where(t => App.Library.Find(t.Path) == t).ToList();
+            items.Add(Mi(tracks.Count > 1 ? $"Play {tracks.Count:N0} songs" : "Play", PlaySelection, "Enter", any));
+            items.Add(Mi("Add to queue", () => AddToQueue(tracks), "Q", any));
+            if (_key.Kind != ViewKind.Queue) items.Add(Mi("Add to Rinamp playlist", () => Enqueue(tracks), "E", any));
+            items.Add(Sub("Add to My playlists", "M", MyPlaylistItems(tracks)));
+            if (_key.Kind == ViewKind.Playlist)
+            {
+                var name = _key.Arg;
+                var rows = SelRows();
+                items.Add(Mi("Remove from this playlist", RemoveSelected, "Del", any));
+                if (rows.Count == 1)
+                {
+                    int r0 = rows[0];
+                    items.Add(Mi("Move up", () => { MyPlaylists.Move(name, r0, r0 - 1); SelectOnly(r0 - 1); }, enabled: r0 > 0));
+                    items.Add(Mi("Move down", () => { MyPlaylists.Move(name, r0, r0 + 1); SelectOnly(r0 + 1); }, enabled: r0 < _view.Count - 1));
+                }
+            }
+            if (_key.Kind == ViewKind.Queue) items.Add(Mi("Remove from Now playing", RemoveSelected, "Del", any));
+            if (one != null && !SingleInstance.IsUrl(one.Path)) items.Add(Mi("Show in folder", () => App.ShowInFolder(one.Path)));
+            items.Add(new ToolStripSeparator());
+            bool allFav = inLib.Count > 0 && inLib.All(t => t.Rating > 0);
+            items.Add(Mi(allFav ? "Remove from Favorites" : "Add to Favorites", () => App.ToggleFavorite(inLib), "L", inLib.Count > 0));
+            if (IsLibraryList) items.Add(Mi("Remove from library", RemoveSelected, "Del", inLib.Count > 0));
+            items.Add(new ToolStripSeparator());
+            items.Add(Sub("Sleep timer", "T", App.SleepMenuItems()));
+            items.Add(new ToolStripSeparator());
+            items.Add(Mi("Go to artist", () => GoArtist(one), "Alt+A", one != null && one.GroupArtist.Length > 0));
+            items.Add(Mi("Go to album", () => GoAlbum(one), "A", one != null && LibraryViews.Albums(App.Library).Of(one) != null));
+            items.Add(new ToolStripSeparator());
+            items.Add(Sub("Share", "S",
+                Mi(tracks.Count > 1 ? "Copy \"Artist - Title\" (all)" : "Copy \"Artist - Title\"", () => CopyArtistTitle(tracks), "Ctrl+C", any),
+                Mi(tracks.Count > 1 ? "Copy file paths" : "Copy file path", () => { App.CopyText(string.Join(Environment.NewLine, tracks.Select(t => t.Path))); Flash("Copied"); }, enabled: any)));
+            if (more)
+            {
+                items.Add(new ToolStripSeparator());
+                items.Add(Mi("Shuffle play", () => ShufflePlay(SelectedOrAll())));
+                if (_key.Kind == ViewKind.Queue)
+                {
+                    items.Add(Mi("Clear Now playing", App.ClearQueue));
+                    items.Add(Mi("Save Now playing as a playlist...", () => App.NewPlaylistWith(App.QueueTracks(), this)));
+                }
+            }
+        }
+        if (more)
+        {
+            items.Add(new ToolStripSeparator());
+            items.Add(Mi("Rescan music folders", () => App.RescanLibrary(), "F5"));
+            items.Add(Mi("Read all tags again", () => App.RescanLibrary(force: true)));
+            items.Add(Mi("Library options...", () => App.ShowPreferences("Library")));
+        }
+        Show(m, screen);
+    }
+
+    void SelectOnly(int i)
+    {
+        _sel.Clear();
+        if (i >= 0) { _sel.Add(i); _focus = _anchor = i; }
+        Invalidate();
+    }
+
+    void ShufflePlay(List<Track> l)
+    {
+        Random.Shared.Shuffle(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(l));
+        if (l.Count > 0) App.PlayTracks(l, 0);
+    }
+
+    void ShowSideMenu(TItem it, Point screen)
+    {
+        var m = new ContextMenuStrip();
+        if (it.Playlist is { } name)
+        {
+            m.Items.Add(Mi("Play", () => App.PlayTracks(MyPlaylists.Tracks(name, App.Library), 0)));
+            m.Items.Add(Mi("Add to Rinamp playlist", () => Enqueue(MyPlaylists.Tracks(name, App.Library)), "E"));
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add(Mi("Rename...", () =>
+            {
+                var n = Dialogs.AskText(this, "Rename playlist", "New name:", name);
+                if (n == null) return;
+                if (!MyPlaylists.Rename(name, n)) Flash("There is already a playlist with that name");
+                else if (_key.Kind == ViewKind.Playlist && _key.Arg == name) Navigate(new ViewKey(ViewKind.Playlist, MyPlaylists.CleanName(n)), push: false);
+            }));
+            m.Items.Add(Mi("Delete...", () =>
+            {
+                if (MessageBox.Show(this, $"Delete the playlist \"{name}\"? Its songs stay in the library.", "Rinamp", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) == DialogResult.OK)
+                    MyPlaylists.Delete(name);
+            }));
+        }
+        else if (it.Node is { } n)
+        {
+            var path = n.Path;
+            List<Track> Songs() => LibraryViews.Build(App.Library, new ViewKey(ViewKind.Folder, path), Array.Empty<Track>()).Songs!.ToList();
+            m.Items.Add(Mi("Open", () => Navigate(new ViewKey(ViewKind.Folder, path))));
+            m.Items.Add(Mi("Play", () => App.PlayTracks(Songs(), 0)));
+            m.Items.Add(Mi("Shuffle play", () => ShufflePlay(Songs())));
+            m.Items.Add(Mi("Add to queue", () => AddToQueue(Songs()), "Q"));
+            m.Items.Add(Mi("Add to Rinamp playlist", () => Enqueue(Songs()), "E"));
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add(Mi("Show in folder", () => App.ShowInFolder(path)));
+            m.Items.Add(Mi("Rescan music folders", () => App.RescanLibrary(), "F5"));
+            if (App.S.LibraryFolders.Any(r => string.Equals(r.TrimEnd('\\', '/'), path, StringComparison.OrdinalIgnoreCase)))
+                m.Items.Add(Mi("Remove this music folder", () => { App.RemoveLibraryFolder(path); Navigate(new ViewKey(ViewKind.AllSongs)); }));
+        }
+        else if (it.Key is { Kind: ViewKind.Queue })
+        {
+            m.Items.Add(Mi("Clear Now playing", App.ClearQueue));
+            m.Items.Add(Mi("Save as a playlist...", () => App.NewPlaylistWith(App.QueueTracks(), this)));
+        }
+        else if (it.Kind == TK.Root)
+        {
+            m.Items.Add(Mi(App.S.LibFolded.Contains(it.Root!) ? "Unfold" : "Fold", () => ToggleFold(it.Root!)));
+            if (it.Root == "lf")
+            {
+                m.Items.Add(Mi("Add a music folder...", () => App.AddLibraryFolderDialog(this)));
+                m.Items.Add(Mi("Rescan music folders", () => App.RescanLibrary(), "F5"));
+            }
+        }
+        else return;
+        Show(m, screen);
+    }
+
+    void ShowSortMenu(Point screen)
+    {
+        var m = new ContextMenuStrip();
+        void Set(SortBy s) { _sort = s; if (s == SortBy.Default) _desc = false; SaveSort(); Rebuild(); }
+        foreach (var (s, label) in new[]
+        {
+            (SortBy.Default, "Artist & album"), (SortBy.Title, "Title"), (SortBy.Artist, "Artist"), (SortBy.Album, "Album"),
+            (SortBy.Year, "Year"), (SortBy.Added, "Recently added"), (SortBy.Plays, "Most played"), (SortBy.LastPlayed, "Last played"),
+            (SortBy.File, "File name"),
+        })
+        {
+            var k = s;
+            m.Items.Add(Mi(label, () => Set(k), check: _sort == k));
+        }
+        m.Items.Add(new ToolStripSeparator());
+        m.Items.Add(Mi("Descending", () => { _desc = !_desc; SaveSort(); Rebuild(); }, check: _desc));
+        if (_key.Kind is ViewKind.Queue or ViewKind.Playlist)
+            foreach (ToolStripItem i in m.Items) i.Enabled = false;
+        Show(m, screen);
+    }
+
+    void ShowColumnsMenu(Point screen)
+    {
+        var m = new ContextMenuStrip();
+        var cols = Cols();
+        foreach (var def in AllCols)
+        {
+            var d = def;
+            m.Items.Add(Mi(d.Head == "♥" ? "♥ Favorite" : d.Head, () =>
+            {
+                var now = Cols();
+                if (now.Any(c => c.def == d)) { if (now.Count > 1) now.RemoveAll(c => c.def == d); }
+                else now.Add((d, d.Width));
+                SaveCols(now);
+                Invalidate();
+            }, check: cols.Any(c => c.def == d)));
+        }
+        m.Items.Add(new ToolStripSeparator());
+        m.Items.Add(Mi("Reset columns", () => { App.S.LibColumns.Remove(ColSet); Invalidate(); }));
+        Show(m, screen);
     }
 
     public void FolderAdded(string path)
     {
         _tree = null;
-        _expanded.Add(path.TrimEnd('\\', '/'));
         Rebuild(keepScroll: true);
     }
 
@@ -712,8 +1472,7 @@ public sealed class LibraryWindow : SkinForm
 
     protected override void OnFilesDropped(string[] files, Point client)
     {
-        var folders = files.Where(Directory.Exists).ToArray();
-        foreach (var f in folders) App.AddLibraryFolder(f);
+        foreach (var f in files.Where(Directory.Exists)) App.AddLibraryFolder(f);
         var rest = files.Where(f => !Directory.Exists(f)).ToArray();
         if (rest.Length > 0) App.AddPaths(rest, replace: false, play: false);
     }
@@ -726,7 +1485,12 @@ public sealed class LibraryWindow : SkinForm
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { _font?.Dispose(); _bold?.Dispose(); _big?.Dispose(); _titleFont?.Dispose(); _searchTimer.Dispose(); }
+        if (disposing)
+        {
+            foreach (var f in new[] { _font, _bold, _small, _smallBold, _big, _titleFont, _mono }) f?.Dispose();
+            _searchTimer.Dispose();
+            _flashTimer.Dispose();
+        }
         base.Dispose(disposing);
     }
 }

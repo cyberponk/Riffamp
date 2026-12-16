@@ -26,6 +26,98 @@ public sealed partial class MusicLibrary
     }
 
     public IReadOnlyList<Track> Tracks => _tracks;
+
+    /// <summary>Goes up by one every time the song list or a song's stats change (views cache on it).</summary>
+    public int Version { get; private set; }
+
+    /// <summary>The folders of the last scan (kept with the library, so the list survives a lost settings file).</summary>
+    public List<string> Roots { get; private set; } = new();
+
+    /// <summary>Songs removed from the library by the user: rescans leave them out.</summary>
+    public HashSet<string> Excluded { get; private set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    string MetaFile => Path.ChangeExtension(_file, ".meta.json");
+
+    sealed class Meta
+    {
+        public List<string> Roots { get; set; } = new();
+        public List<string> Excluded { get; set; } = new();
+    }
+
+    void LoadMeta()
+    {
+        try
+        {
+            if (!File.Exists(MetaFile)) return;
+            var m = System.Text.Json.JsonSerializer.Deserialize<Meta>(File.ReadAllText(MetaFile));
+            if (m == null) return;
+            Roots = m.Roots ?? new();
+            Excluded = new HashSet<string>(m.Excluded ?? new(), StringComparer.OrdinalIgnoreCase);
+        }
+        catch { }
+    }
+
+    void SaveMeta()
+    {
+        try
+        {
+            var tmp = MetaFile + ".tmp";
+            File.WriteAllText(tmp, System.Text.Json.JsonSerializer.Serialize(new Meta { Roots = Roots, Excluded = Excluded.ToList() },
+                new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            File.Move(tmp, MetaFile, true);
+        }
+        catch { }
+    }
+
+    /// <summary>The top folders the songs are in (for a library whose folder list was lost).</summary>
+    public List<string> InferRoots()
+    {
+        var roots = new List<string>();
+        foreach (var g in _tracks.GroupBy(t => Path.GetPathRoot(t.Dir) ?? "", StringComparer.OrdinalIgnoreCase))
+        {
+            string? common = null;
+            foreach (var t in g)
+            {
+                if (common == null) { common = t.Dir.TrimEnd('\\', '/'); continue; }
+                while (common.Length > 0 && !IsUnder(t.Dir, common))
+                {
+                    var up = Path.GetDirectoryName(common);
+                    common = up == null || up == common ? "" : up.TrimEnd('\\', '/');
+                }
+                if (common.Length == 0) break;
+            }
+            roots.Add(string.IsNullOrEmpty(common) ? g.Key : common);
+        }
+        return roots;
+    }
+
+    /// <summary>Takes songs out of the library (the files stay on disk); rescans leave them out.</summary>
+    public void Remove(IEnumerable<Track> tracks)
+    {
+        var set = new HashSet<Track>(tracks, ReferenceEqualityComparer.Instance);
+        if (set.Count == 0) return;
+        foreach (var t in set) Excluded.Add(t.Path);
+        SetTracks(_tracks.Where(t => !set.Contains(t)).ToList());
+        _dirty = true;
+        SaveMeta();
+        SaveIfDirty();
+        Changed?.Invoke();
+    }
+
+    /// <summary>Lets removed songs come back at the next scan.</summary>
+    public void ClearExcluded()
+    {
+        Excluded.Clear();
+        SaveMeta();
+    }
+
+    /// <summary>A song's stats changed (favourite, play count): views refresh.</summary>
+    public void Touch(bool notify = true)
+    {
+        _dirty = true;
+        Version++;
+        if (notify) Changed?.Invoke();
+    }
     public bool Scanning => _scanCts != null;
     public ScanStatus LastStatus { get; private set; }
     public TimeSpan LoadTime { get; private set; }
@@ -40,6 +132,7 @@ public sealed partial class MusicLibrary
         var sw = Stopwatch.StartNew();
         try { SetTracks(LibraryStore.Load(_file)); }
         catch { SetTracks(new List<Track>()); }   // a damaged file: the next scan rebuilds it
+        LoadMeta();
         LoadTime = sw.Elapsed;
     }
 
@@ -49,6 +142,7 @@ public sealed partial class MusicLibrary
         var d = new Dictionary<string, Track>(tracks.Count, StringComparer.OrdinalIgnoreCase);
         foreach (var t in tracks) d[t.Path] = t;
         _byPath = d;
+        Version++;
     }
 
     public Track? Find(string path) => _byPath.GetValueOrDefault(path);
@@ -59,6 +153,7 @@ public sealed partial class MusicLibrary
         t.PlayCount++;
         t.LastPlayed = DateTime.UtcNow.Ticks;
         _dirty = true;
+        Version++;
     }
 
     /// <summary>Forgets play counts, last-played dates and ratings.</summary>
@@ -66,6 +161,7 @@ public sealed partial class MusicLibrary
     {
         foreach (var t in _tracks) { t.PlayCount = 0; t.LastPlayed = 0; t.Rating = 0; }
         _dirty = true;
+        Version++;
         Changed?.Invoke();
     }
 
@@ -86,10 +182,13 @@ public sealed partial class MusicLibrary
         var oldTracks = _tracks;
         try
         {
-            var result = await Task.Run(() => Scan(roots, old, oldTracks, force, cts.Token));
+            var excluded = new HashSet<string>(Excluded, StringComparer.OrdinalIgnoreCase);
+            var result = await Task.Run(() => Scan(roots, old, oldTracks, force, excluded, cts.Token));
             if (result != null)
             {
                 SetTracks(result);
+                Roots = roots.ToList();
+                SaveMeta();
                 await Task.Run(() => LibraryStore.Save(_file, result));
                 _dirty = false;
                 Changed?.Invoke();
@@ -110,7 +209,7 @@ public sealed partial class MusicLibrary
         else Progress?.Invoke(s);
     }
 
-    List<Track>? Scan(IReadOnlyList<string> roots, Dictionary<string, Track> old, List<Track> oldTracks, bool force, CancellationToken ct)
+    List<Track>? Scan(IReadOnlyList<string> roots, Dictionary<string, Track> old, List<Track> oldTracks, bool force, HashSet<string> excluded, CancellationToken ct)
     {
         var strings = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
         string Intern(string s) => s.Length == 0 ? "" : strings.GetOrAdd(s, s);
@@ -129,7 +228,7 @@ public sealed partial class MusicLibrary
             foreach (var f in new DirectoryInfo(root).EnumerateFiles("*", opts))
             {
                 ct.ThrowIfCancellationRequested();
-                if (!Playlist.IsAudio(f.Name)) continue;
+                if (!Playlist.IsAudio(f.Name) || excluded.Contains(f.FullName)) continue;
                 files.Add(f);
                 if (files.Count % 250 == 0) Report(new ScanStatus("Looking for music", files.Count, 0));
             }

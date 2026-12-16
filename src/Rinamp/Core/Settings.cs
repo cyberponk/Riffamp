@@ -4,8 +4,15 @@ namespace Rinamp.Core;
 
 public static class AppPaths
 {
-    public static string DataDir { get; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Rinamp");
+    /// <summary>%APPDATA%\Rinamp, or the folder in RINAMP_DATA (a separate Rinamp: tests, a portable copy).</summary>
+    public static string DataDir { get; } = Environment.GetEnvironmentVariable("RINAMP_DATA") is { Length: > 0 } d
+        ? Path.GetFullPath(d)
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Rinamp");
+
+    /// <summary>Tells apart the single-instance mutex and pipe of a Rinamp with its own data folder.</summary>
+    public static string InstanceTag { get; } = Environment.GetEnvironmentVariable("RINAMP_DATA") is { Length: > 0 }
+        ? "." + Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(DataDir.ToLowerInvariant())))[..12]
+        : "";
     public static string SettingsFile => Path.Combine(DataDir, "settings.json");
     public static string PlaylistFile => Path.Combine(DataDir, "playlist.m3u8");
     public static string LibraryFile => Path.Combine(DataDir, "library.dat");
@@ -35,6 +42,15 @@ public sealed class Settings
     public string LibView { get; set; } = "AllSongs";
     public string? LibViewArg { get; set; }
     public List<string> LibraryFolders { get; set; } = new();
+    public int LibSplit { get; set; } = 190;                       // sidebar width, skin pixels
+    public Dictionary<string, string> LibColumns { get; set; } = new();   // column set → "id:width,..." in order
+    public Dictionary<string, string> LibSort { get; set; } = new();      // column set → "Sort" or "Sort desc"
+    public List<string> LibFolded { get; set; } = new();          // folded roots: "lf", "ytm"
+    public List<string> LibExpanded { get; set; } = new();        // open folders in the sidebar
+    public int PrefsX { get; set; } = int.MinValue;
+    public int PrefsY { get; set; } = int.MinValue;
+    public int PrefsW { get; set; }
+    public int PrefsH { get; set; }
 
     public float Volume { get; set; } = 0.8f;
     public float Balance { get; set; }
@@ -108,6 +124,7 @@ public sealed class Settings
                 var s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(AppPaths.SettingsFile), Json) ?? new();
                 if (s.Bands is not { Length: 10 }) s.Bands = new float[10];
                 s.LibraryFolders ??= new();
+                s.LibColumns ??= new(); s.LibSort ??= new(); s.LibFolded ??= new(); s.LibExpanded ??= new();
                 return s;
             }
         }

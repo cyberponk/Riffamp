@@ -58,9 +58,26 @@ public sealed class PreferencesWindow : Form
         if (_pages.ContainsKey(name)) _tree.SelectedNode = _tree.Nodes[name];
     }
 
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        // where it was last time, if that's still on a screen
+        if (S.PrefsW > 0 && S.PrefsX != int.MinValue)
+        {
+            var r = new Rectangle(S.PrefsX, S.PrefsY, S.PrefsW, S.PrefsH);
+            if (Screen.AllScreens.Any(sc => sc.WorkingArea.IntersectsWith(r)))
+            {
+                StartPosition = FormStartPosition.Manual;
+                Bounds = r;
+            }
+        }
+    }
+
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         base.OnFormClosed(e);
+        var b = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+        S.PrefsX = b.X; S.PrefsY = b.Y; S.PrefsW = b.Width; S.PrefsH = b.Height;
         S.Save();
     }
 
@@ -249,7 +266,8 @@ public sealed class PreferencesWindow : Form
         f.Controls.Add(stats);
         void Stats() => stats.Text = $"{_app.Library.Tracks.Count:N0} songs. Stored in {Core.AppPaths.LibraryFile}";
         Stats();
-        Btn(f, "Reset play counts and ratings", () =>
+        Btn(f, $"Bring back removed songs ({_app.Library.Excluded.Count:N0})", () => { _app.Library.ClearExcluded(); _app.RescanLibrary(); });
+        Btn(f, "Reset play counts and favorites", () =>
         {
             if (MessageBox.Show(this, "Forget how often every song was played?", "Rinamp", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
             _app.ResetPlayCounts();
