@@ -10,13 +10,12 @@ public sealed class VideoWindow : SkinForm
 {
     const int FrameL = 11, FrameR = 8, FrameT = 20, FrameB = 14;
     public const int MinW = 200, MinH = 140;
+    protected override Size MinLogicalSize => new(MinW, MinH);
     const string TitleText = "VIDEO";
 
     readonly VideoView _view;
     readonly System.Windows.Forms.Timer _timer;
-    bool _closePressed, _resizing;
-    Point _resStart;
-    Size _resSize;
+    bool _closePressed;
     Font? _titleBar;
     int _fontScale;
     Form? _full;
@@ -51,11 +50,12 @@ public sealed class VideoWindow : SkinForm
 
     int TitleWidthL() => (int)Math.Ceiling(TextRenderer.MeasureText(TitleText, TitleFont()).Width / (double)S) + 6;
 
-    protected override void Render(Graphics g) => DrawGenFrame(g, TitleWidthL(), _closePressed);
+    bool _letterTitle;
+    protected override void Render(Graphics g) => _letterTitle = DrawGenFrameTitled(g, TitleText, App.Skin.GenLetters == null ? TitleWidthL() : 0, _closePressed);
 
     protected override void RenderOverlay(Graphics g, int s)
     {
-        TextRenderer.DrawText(g, TitleText, TitleFont(), new Rectangle(0, 0, ClientSize.Width, FrameT * s), App.Skin.Gen.WinText,
+        if (!_letterTitle) TextRenderer.DrawText(g, TitleText, TitleFont(), new Rectangle(0, 0, ClientSize.Width, FrameT * s), App.Skin.Gen.WinText,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
     }
 
@@ -97,7 +97,6 @@ public sealed class VideoWindow : SkinForm
     }
 
     Rectangle CloseRect => new(ClientSize.Width - 13 * S, 3 * S, 11 * S, 11 * S);
-    Rectangle GripRect => new(ClientSize.Width - 14 * S, ClientSize.Height - 14 * S, 14 * S, 14 * S);
 
     protected override void OnMouseDown(MouseEventArgs e)
     {
@@ -106,7 +105,6 @@ public sealed class VideoWindow : SkinForm
         if (e.Button == MouseButtons.Right) { ShowMenu(Cursor.Position); return; }
         if (e.Button != MouseButtons.Left) return;
         if (p.Y < FrameT * S && CloseRect.Contains(p)) { _closePressed = true; Invalidate(); return; }
-        if (GripRect.Contains(p)) { _resizing = true; _resStart = Cursor.Position; _resSize = new Size(LW, LH); return; }
         if (e.Clicks == 2 && p.Y < FrameT * S) { ToggleFullScreen(); return; }
         BeginMove();
     }
@@ -114,20 +112,12 @@ public sealed class VideoWindow : SkinForm
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        if (_resizing)
-        {
-            var c = Cursor.Position;
-            int w = Math.Max(MinW, _resSize.Width + (c.X - _resStart.X) / S);
-            int h = Math.Max(MinH, _resSize.Height + (c.Y - _resStart.Y) / S);
-            if (w != LW || h != LH) { SetLogicalSize(w, h); App.S.VideoW = w; App.S.VideoH = h; }
-        }
-        Cursor = _resizing || GripRect.Contains(e.Location) ? Cursors.SizeNWSE : Cursors.Default;
+        Cursor = Cursors.Default;
     }
 
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
-        if (_resizing) { _resizing = false; App.SaveLayout(); return; }
         if (_closePressed)
         {
             _closePressed = false;

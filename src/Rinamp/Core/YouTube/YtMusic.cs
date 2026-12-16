@@ -92,6 +92,17 @@ public static class YtMusic
         Thumbs.TryGetValue(videoId, out var t) ? Regex.Replace(t, @"=w\d+-h\d+", $"=w{size}-h{size}")
         : $"https://i.ytimg.com/vi/{videoId}/maxresdefault.jpg";
 
+    /// <summary>A small picture of the song (120 px), for lists.</summary>
+    public static byte[]? ThumbBytes(string videoId)
+    {
+        try
+        {
+            var url = Thumbs.ContainsKey(videoId) ? CoverUrl(videoId, 120) : $"https://i.ytimg.com/vi/{videoId}/default.jpg";
+            return Http.GetByteArrayAsync(url).GetAwaiter().GetResult();
+        }
+        catch { return null; }
+    }
+
     /// <summary>The song's picture (album cover), downloaded; null when YouTube can't be reached.</summary>
     public static byte[]? CoverBytes(string videoId)
     {
@@ -135,13 +146,26 @@ public static class YtMusic
     // ---------------------------------------------------------------- search
 
     /// <summary>Songs on YouTube Music for these words.</summary>
-    public static async Task<List<Track>> SearchSongs(string query, CancellationToken ct)
+    public static Task<List<Track>> SearchSongs(string query, CancellationToken ct) => Search(query, "songs", ct);
+
+    const string VideosFilter = "EgWKAQIQAWoKEAkQChAFEAMQBA%3D%3D";
+
+    /// <summary>Search, as YouTube Music's own buttons: "all" (songs and videos), "songs" or "videos".</summary>
+    public static async Task<List<Track>> Search(string query, string kind, CancellationToken ct)
     {
-        var body = new Dictionary<string, object> { ["query"] = query, ["params"] = Uri.UnescapeDataString(SongsFilter) };
+        var body = new Dictionary<string, object> { ["query"] = query };
+        if (kind == "songs") body["params"] = Uri.UnescapeDataString(SongsFilter);
+        else if (kind == "videos") body["params"] = Uri.UnescapeDataString(VideosFilter);
         using var doc = await Post("search", body, ct);
         var list = new List<Track>();
+        var seen = new HashSet<string>();
         foreach (var r in Renderers(doc.RootElement))
-            if (SongOf(r) is { } t) list.Add(t);
+            if (SongOf(r) is { } t && seen.Add(t.Path))
+            {
+                if (kind == "videos" && IdOf(t.Path) is { } vid) Types.TryAdd(vid, "MUSIC_VIDEO_TYPE_OMV");
+                if (kind == "songs" && IdOf(t.Path) is { } sid) Types.TryAdd(sid, "MUSIC_VIDEO_TYPE_ATV");
+                list.Add(t);
+            }
         return list;
     }
 
@@ -214,6 +238,7 @@ public static class YtMusic
     /// <summary>All songs of a page (a playlist, Liked music), following its "more" parts, up to <paramref name="max"/>.</summary>
     static async Task<List<Track>> BrowseAll(string browseId, int max, CancellationToken ct)
     {
+        var playlist = browseId.StartsWith("VL") ? browseId[2..] : null;
         var list = new List<Track>();
         var seen = new HashSet<string>();
         var body = new Dictionary<string, object> { ["browseId"] = browseId };
@@ -221,9 +246,14 @@ public static class YtMusic
         {
             using var doc = await Post("browse", body, ct);
             var parts = OwnParts(doc.RootElement);
-            foreach (var part in parts)
-                foreach (var r in Renderers(part))
-                    if (SongOf(r) is { } t && seen.Add(t.Path)) list.Add(t);
+            _browsingPlaylist = playlist;
+            try
+            {
+                foreach (var part in parts)
+                    foreach (var r in Renderers(part))
+                        if (SongOf(r) is { } t && seen.Add(t.Path)) list.Add(t);
+            }
+            finally { _browsingPlaylist = null; }
             var next = NextToken(parts);
             if (next == null) break;
             body = new Dictionary<string, object> { ["continuation"] = next };
@@ -255,6 +285,139 @@ public static class YtMusic
             body = new Dictionary<string, object> { ["continuation"] = next };
         }
         return list;
+    }
+
+    /// <summary>Takes songs out of one of your playlists (each by its entry in it, as the website does).</summary>
+    public static async Task RemoveFromPlaylist(string playlistId, IEnumerable<string> paths, CancellationToken ct)
+    {
+        var actions = new List<object>();
+        foreach (var p in paths)
+            if (IdOf(p) is { } id && SetIds.TryGetValue(playlistId + " " + id, out var setId))
+                actions.Add(new { action = "ACTION_REMOVE_VIDEO", setVideoId = setId, removedVideoId = id });
+        if (actions.Count == 0) throw new InvalidOperationException("these songs aren't known in that playlist: open it again (F5)");
+        using var doc = await Post("browse/edit_playlist", new Dictionary<string, object> { ["playlistId"] = playlistId, ["actions"] = actions }, ct);
+        CheckStatus(doc);
+    }
+
+    public static async Task AddToPlaylist(string playlistId, IEnumerable<string> paths, CancellationToken ct)
+    {
+        var actions = paths.Select(IdOf).Where(i => i != null)
+            .Select(i => (object)new { action = "ACTION_ADD_VIDEO", addedVideoId = i, dedupeOption = "DEDUPE_OPTION_SKIP" }).ToList();
+        if (actions.Count == 0) return;
+        using var doc = await Post("browse/edit_playlist", new Dictionary<string, object> { ["playlistId"] = playlistId, ["actions"] = actions }, ct);
+        CheckStatus(doc);
+    }
+
+    static void CheckStatus(JsonDocument doc)
+    {
+        if (doc.RootElement.TryGetProperty("status", out var st) && st.GetString() is { } s && s != "STATUS_SUCCEEDED")
+            throw new InvalidOperationException("YouTube Music said " + s.Replace("STATUS_", "").ToLowerInvariant());
+    }
+
+    /// <summary>Saves songs to Liked music, or takes them out.</summary>
+    public static async Task Like(IEnumerable<string> paths, bool like, CancellationToken ct)
+    {
+        foreach (var p in paths)
+            if (IdOf(p) is { } id)
+            {
+                using var _ = await Post(like ? "like/like" : "like/removelike", new Dictionary<string, object> { ["target"] = new { videoId = id } }, ct);
+            }
+    }
+
+    /// <summary>The artists you subscribed to: (channel id, name).</summary>
+    public static async Task<List<(string id, string name)>> Subscriptions(CancellationToken ct)
+    {
+        var list = new List<(string, string)>();
+        var body = new Dictionary<string, object> { ["browseId"] = "FEmusic_library_corpus_artists" };
+        for (int page = 0; page < 20; page++)
+        {
+            using var doc = await Post("browse", body, ct);
+            var parts = new[] { "musicShelfRenderer", "musicShelfContinuation", "appendContinuationItemsAction" }.SelectMany(k => Walk(doc.RootElement, k)).ToList();
+            foreach (var part in parts)
+                foreach (var r in Renderers(part))
+                {
+                    var bid = Walk(r, "browseEndpoint").Select(b => b.TryGetProperty("browseId", out var x) ? x.GetString() : null).FirstOrDefault(x => x != null);
+                    if (bid == null || !r.TryGetProperty("flexColumns", out var cols) || cols.GetArrayLength() == 0) continue;
+                    var name = string.Concat(Runs(cols[0]).Select(x => x.text));
+                    if (name.Length > 0 && !list.Any(a => a.Item1 == bid)) list.Add((bid, name));
+                }
+            var next = NextToken(parts);
+            if (next == null) break;
+            body = new Dictionary<string, object> { ["continuation"] = next };
+        }
+        return list;
+    }
+
+    /// <summary>The first artist a search finds (their channel id), or null.</summary>
+    public static async Task<string?> FindArtist(string query, CancellationToken ct)
+    {
+        using var doc = await Post("search", new Dictionary<string, object> { ["query"] = query }, ct);
+        return Walk(doc.RootElement, "browseEndpoint")
+            .Where(b => Walk(b, "pageType").Any(x => x.GetString() == "MUSIC_PAGE_TYPE_ARTIST"))
+            .Select(b => b.TryGetProperty("browseId", out var x) ? x.GetString() : null).FirstOrDefault(x => x != null);
+    }
+
+    /// <summary>An artist's songs: their page lists the top few, its "Top songs" link leads to the whole list.</summary>
+    public static async Task<List<Track>> ArtistSongs(string artistId, CancellationToken ct)
+    {
+        string? all;
+        List<Track> top = new();
+        using (var doc = await Post("browse", new Dictionary<string, object> { ["browseId"] = artistId }, ct))
+        {
+            var shelf = Walk(doc.RootElement, "musicShelfRenderer").FirstOrDefault();
+            all = shelf.ValueKind == JsonValueKind.Object
+                ? Walk(shelf, "browseEndpoint").Select(b => b.TryGetProperty("browseId", out var x) ? x.GetString() : null).FirstOrDefault(x => x != null && x.StartsWith("VL"))
+                : null;
+            if (shelf.ValueKind == JsonValueKind.Object) foreach (var r in Renderers(shelf)) if (SongOf(r) is { } t) top.Add(t);
+        }
+        if (all == null) return top;
+        var full = await BrowseAll(all, 300, ct);
+        return full.Count > 0 ? full : top;
+    }
+
+    /// <summary>An artist's albums and singles, from their page: (album id, name, year or kind).</summary>
+    public static async Task<List<(string id, string name, string sub)>> ArtistAlbums(string artistId, CancellationToken ct)
+    {
+        var list = new List<(string, string, string)>();
+        using var doc = await Post("browse", new Dictionary<string, object> { ["browseId"] = artistId }, ct);
+        foreach (var r in Walk(doc.RootElement, "musicTwoRowItemRenderer"))
+        {
+            if (!r.TryGetProperty("navigationEndpoint", out var ne) || !ne.TryGetProperty("browseEndpoint", out var be) || !be.TryGetProperty("browseId", out var b)) continue;
+            var id = b.GetString() ?? "";
+            var pt = Walk(be, "pageType").Select(x => x.GetString()).FirstOrDefault() ?? "";
+            if (!pt.Contains("ALBUM") || list.Any(a => a.Item1 == id)) continue;
+            list.Add((id, r.TryGetProperty("title", out var t) ? Text(t) : "", r.TryGetProperty("subtitle", out var st) ? Text(st) : ""));
+        }
+        return list;
+    }
+
+    /// <summary>An album's songs, with its name and cover (album pages leave them out of each row).</summary>
+    public static async Task<List<Track>> AlbumSongs(string albumId, CancellationToken ct)
+    {
+        using var doc = await Post("browse", new Dictionary<string, object> { ["browseId"] = albumId }, ct);
+        var head = new[] { "musicResponsiveHeaderRenderer", "musicDetailHeaderRenderer" }.SelectMany(k => Walk(doc.RootElement, k)).FirstOrDefault();
+        string album = head.ValueKind == JsonValueKind.Object && head.TryGetProperty("title", out var ht) ? Text(ht) : "";
+        string artist = head.ValueKind == JsonValueKind.Object && head.TryGetProperty("straplineTextOne", out var st) ? Text(st) : "";
+        string cover = head.ValueKind == JsonValueKind.Object
+            ? Walk(head, "thumbnails").Select(a => a.GetArrayLength() > 0 ? a[a.GetArrayLength() - 1].GetProperty("url").GetString() : null).FirstOrDefault(x => x != null) ?? "" : "";
+        var list = new List<Track>();
+        foreach (var part in OwnParts(doc.RootElement))
+            foreach (var r in Renderers(part))
+                if (SongOf(r) is { } t)
+                {
+                    if (t.Album.Length == 0) t.Album = album;
+                    if (t.Artist.Length == 0) t.Artist = artist;
+                    if (cover.Length > 0 && IdOf(t.Path) is { } id) Thumbs.TryAdd(id, cover);
+                    list.Add(t);
+                }
+        return list;
+    }
+
+    /// <summary>Makes a new (private) playlist in your YouTube Music library; its id.</summary>
+    public static async Task<string> CreatePlaylist(string title, CancellationToken ct)
+    {
+        using var doc = await Post("playlist/create", new Dictionary<string, object> { ["title"] = title, ["description"] = "", ["privacyStatus"] = "PRIVATE" }, ct);
+        return doc.RootElement.TryGetProperty("playlistId", out var id) ? id.GetString() ?? "" : throw new InvalidOperationException("YouTube Music did not make the playlist");
     }
 
     /// <summary>The signed-in account's name, as the website's account menu shows it.</summary>
@@ -347,9 +510,24 @@ public static class YtMusic
     }
 
     /// <summary>A song row: title in the first column; artists · album · length in the second.</summary>
+    static readonly ConcurrentDictionary<string, string> Types = new();        // videoId -> MUSIC_VIDEO_TYPE_...
+    static readonly ConcurrentDictionary<string, string> SetIds = new();       // "playlistId videoId" -> its entry id in that playlist
+    [ThreadStatic] static string? _browsingPlaylist;
+
+    /// <summary>
+    /// A video rather than a song: YouTube Music marks songs (their audio track with the album's
+    /// picture) as ATV, official videos as OMV, uploads as UGC. Unknown: a song.
+    /// </summary>
+    public static bool IsVideo(string path) =>
+        IdOf(path) is { } id && Types.TryGetValue(id, out var t) && t.Length > 0 && t != "MUSIC_VIDEO_TYPE_ATV";
+
     static Track? SongOf(JsonElement r)
     {
         string? id = r.TryGetProperty("playlistItemData", out var pd) && pd.TryGetProperty("videoId", out var v) ? v.GetString() : null;
+        if (id != null && _browsingPlaylist != null && pd.TryGetProperty("playlistSetVideoId", out var sv) && sv.GetString() is { } setId)
+            SetIds[_browsingPlaylist + " " + id] = setId;
+        if (Walk(r, "musicVideoType").Select(x => x.GetString()).FirstOrDefault(x => x != null) is { } type && (id ?? "") is var vid)
+            if (vid.Length > 0) Types[vid] = type;
         id ??= Walk(r, "watchEndpoint").Select(w => w.TryGetProperty("videoId", out var wv) ? wv.GetString() : null).FirstOrDefault(x => x != null);
         if (id == null || !r.TryGetProperty("flexColumns", out var cols) || cols.GetArrayLength() < 2) return null;
         var title = string.Concat(Runs(cols[0]).Select(x => x.text));
@@ -373,8 +551,10 @@ public static class YtMusic
         // rows without links: "Artist • Album • 3:45" as plain text
         if (artists.Count == 0)
         {
-            var parts = string.Concat(Runs(cols[1]).Select(x => x.text)).Split(" • ");
-            if (parts.Length > 0 && !Regex.IsMatch(parts[0], @"^\d")) artists.Add(parts[0]);
+            var parts = string.Concat(Runs(cols[1]).Select(x => x.text)).Split(" • ").ToList();
+            // mixed search results start with the kind: "Song • Artist • Album • 3:45"
+            if (parts.Count > 1 && parts[0] is "Song" or "Video" or "Episode") parts.RemoveAt(0);
+            if (parts.Count > 0 && !Regex.IsMatch(parts[0], @"^\d")) artists.Add(parts[0]);
         }
         string thumb = "";
         if (r.TryGetProperty("thumbnail", out var th) && th.TryGetProperty("musicThumbnailRenderer", out var mt) &&
@@ -389,6 +569,7 @@ public static class YtMusic
             Album = album,
             DurationMs = ms,
         };
+        if (!Types.ContainsKey(id) && Walk(r, "musicVideoType").Select(x => x.GetString()).FirstOrDefault(x => x != null) is { } t1) Types[id] = t1;
         Known[id] = track;
         if (thumb.Length > 0) Thumbs[id] = thumb;
         return track;

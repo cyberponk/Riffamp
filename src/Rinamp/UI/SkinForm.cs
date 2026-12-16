@@ -35,6 +35,12 @@ public abstract class SkinForm : Form
                  ControlStyles.OptimizedDoubleBuffer, true);
     }
 
+    // child windows (the video, the search box) are never painted over: no flicker under them
+    protected override CreateParams CreateParams
+    {
+        get { var cp = base.CreateParams; cp.Style |= 0x02000000 | 0x04000000; return cp; }   // WS_CLIPCHILDREN | WS_CLIPSIBLINGS
+    }
+
     protected int S => App.Scale;
 
     /// <summary>Screen pixels per skin pixel. Free (not whole) for windows that can be zoomed with their grip.</summary>
@@ -134,7 +140,14 @@ public abstract class SkinForm : Form
                     double z = Math.Max((_zoomStartSize.Width + c.X - _zoomStart.X) / (double)LW, (_zoomStartSize.Height + c.Y - _zoomStart.Y) / (double)LH);
                     z = Math.Clamp(z, 1, MaxZoom());
                     double whole = Math.Round(z);
-                    if (Math.Abs(z - whole) * LW < 12) z = whole;   // pull to sharp sizes
+                    // pulled to another window's edge, else to sharp sizes
+                    int right = Left + (int)Math.Round(LW * z), bottom = Top + (int)Math.Round(LH * z);
+                    var r = new Rectangle(Left, Top, right - Left, bottom - Top);
+                    int sr = App.Windows.SnapEdge(this, true, right, r), sb = App.Windows.SnapEdge(this, false, bottom, r);
+                    if (sr != right && (sb == bottom || Math.Abs(sr - right) <= Math.Abs(sb - bottom))) z = (sr - Left) / (double)LW;
+                    else if (sb != bottom) z = (sb - Top) / (double)LH;
+                    else if (Math.Abs(z - whole) * LW < 12) z = whole;
+                    z = Math.Clamp(z, 1, MaxZoom());
                     if (Math.Abs(z - Zoom) > 0.0005)
                     {
                         _zoom = z;
@@ -156,7 +169,80 @@ public abstract class SkinForm : Form
                     break;
             }
         }
+        else if (Resizable && EdgeResize(ref m)) return;
         base.WndProc(ref m);
+    }
+
+    // ---------------------------------------------------------------- resizing by the right and bottom edges
+
+    /// <summary>Smallest size, in skin pixels, of a window resized by its edges; empty: not resizable.</summary>
+    protected virtual Size MinLogicalSize => Size.Empty;
+
+    bool Resizable => !Zoomable && !MinLogicalSize.IsEmpty;
+
+    int _edge;   // being dragged: 1 right, 2 bottom, 3 the corner
+    Point _edgeStart;
+    Size _edgeStartSize;
+
+    /// <summary>Right edge, bottom edge or the corner (its grip) under a point of the window.</summary>
+    int EdgeAt(Point c)
+    {
+        int w = ClientSize.Width, h = ClientSize.Height, band = (int)(5 * Zoom), grip = (int)(14 * Zoom);
+        if (c.X < 0 || c.Y < 0 || c.X >= w || c.Y >= h) return 0;
+        if (c.X >= w - grip && c.Y >= h - grip) return 3;
+        int e = 0;
+        if (c.X >= w - band && c.Y > 20 * Zoom) e |= 1;
+        if (c.Y >= h - band) e |= 2;
+        return e;
+    }
+
+    static Cursor EdgeCursor(int e) => e == 1 ? Cursors.SizeWE : e == 2 ? Cursors.SizeNS : Cursors.SizeNWSE;
+
+    /// <summary>
+    /// Like the zoom grip, done here: the press on an edge never reaches the window's own mouse
+    /// handling. The dragged edges snap to other windows and the screen.
+    /// </summary>
+    bool EdgeResize(ref Message m)
+    {
+        switch (m.Msg)
+        {
+            case WM_SETCURSOR when (m.LParam.ToInt64() & 0xFFFF) == HTCLIENT && (_edge != 0 || EdgeAt(PointToClient(Cursor.Position)) != 0):
+                Cursor.Current = EdgeCursor(_edge != 0 ? _edge : EdgeAt(PointToClient(Cursor.Position)));
+                m.Result = 1;
+                return true;
+            case WM_LBUTTONDOWN when EdgeAt(MsgPoint(m)) is var e and > 0:
+                _edge = e;
+                _sizing = true;
+                _edgeStart = PointToScreen(MsgPoint(m));
+                _edgeStartSize = ClientSize;
+                App.Windows.BeginResize(this);
+                Capture = true;
+                return true;
+            case WM_MOUSEMOVE when _sizing:
+            {
+                var c = PointToScreen(MsgPoint(m));
+                int w = (_edge & 1) != 0 ? _edgeStartSize.Width + c.X - _edgeStart.X : ClientSize.Width;
+                int h = (_edge & 2) != 0 ? _edgeStartSize.Height + c.Y - _edgeStart.Y : ClientSize.Height;
+                var r = new Rectangle(Left, Top, w, h);
+                if ((_edge & 1) != 0) w = App.Windows.SnapEdge(this, true, Left + w, r) - Left;
+                if ((_edge & 2) != 0) h = App.Windows.SnapEdge(this, false, Top + h, r) - Top;
+                var min = MinLogicalSize;
+                int lw = Math.Max(min.Width, (int)Math.Round(w / Zoom)), lh = Math.Max(min.Height, (int)Math.Round(h / Zoom));
+                if (lw != LW || lh != LH) { SetLogicalSize(lw, lh); Update(); }
+                Cursor.Current = EdgeCursor(_edge);
+                return true;
+            }
+            case WM_LBUTTONUP when _sizing:
+                Capture = false;
+                return true;
+            case WM_CAPTURECHANGED when _sizing:
+                _sizing = false;
+                _edge = 0;
+                App.Windows.EndResize();
+                App.SaveLayout();
+                return false;
+        }
+        return false;
     }
 
     protected override void OnResize(EventArgs e)
@@ -213,6 +299,20 @@ public abstract class SkinForm : Form
 
         using var bg = new SolidBrush(sk.Gen.WinBg);
         g.FillRectangle(bg, 11, top, LW - 11 - 8, LH - top - bottom);
+    }
+
+    /// <summary>
+    /// The general frame with its title in the skin's own title letters (as the main window's title
+    /// looks); false when the skin has no such letters, and the caller draws the title in a font.
+    /// </summary>
+    protected bool DrawGenFrameTitled(Graphics g, string title, int fallbackW, bool closePressed)
+    {
+        var sk = App.Skin;
+        if (sk.GenLetters == null) { DrawGenFrame(g, fallbackW, closePressed); return false; }
+        int w = sk.GenTextWidth(title);
+        DrawGenFrame(g, w + 2, closePressed);
+        sk.DrawGenText(g, title, (LW - w - 2) / 2 + 1, 6, IsActive);
+        return true;
     }
 
     protected abstract void Render(Graphics g);

@@ -64,6 +64,27 @@ public sealed class WindowManager
 
     public void EndResize() => _resGroup.Clear();
 
+    /// <summary>
+    /// A window's right edge (<paramref name="x"/>) or bottom edge being dragged to <paramref name="edge"/>:
+    /// pulled to another window's edge or the screen's when within the snap distance.
+    /// </summary>
+    public int SnapEdge(SkinForm f, bool x, int edge, Rectangle r)
+    {
+        if (SnapDistance <= 0) return edge;
+        int best = SnapDistance + 1, result = edge;
+        void Try(int t) { if (Math.Abs(t - edge) < Math.Abs(best)) { best = t - edge; result = t; } }
+        foreach (var w in _windows)
+        {
+            if (w == f || !w.Visible || _resGroup.Any(g => g.form == w)) continue;
+            var t = w.Bounds;
+            if (x) { if (r.Top <= t.Bottom + SnapDistance && r.Bottom >= t.Top - SnapDistance) { Try(t.Left); Try(t.Right); } }
+            else if (r.Left <= t.Right + SnapDistance && r.Right >= t.Left - SnapDistance) { Try(t.Top); Try(t.Bottom); }
+        }
+        var wa = Screen.FromRectangle(r).WorkingArea;
+        Try(x ? wa.Right : wa.Bottom);
+        return Math.Abs(best) <= SnapDistance ? result : edge;
+    }
+
     /// <summary>Every visible window touching <paramref name="root"/>, directly or through another.</summary>
     public List<SkinForm> Docked(SkinForm root)
     {

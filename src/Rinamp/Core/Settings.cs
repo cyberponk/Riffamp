@@ -60,6 +60,10 @@ public sealed class Settings
     public bool YtForget { get; set; }
     /// <summary>Your YouTube Music playlists, "id\tname", so the library lists them at once.</summary>
     public List<string> YtPlaylists { get; set; } = new();
+    /// <summary>YouTube Music playlists hidden from the library tree (their ids), and whether they show anyway.</summary>
+    public List<string> YtHidden { get; set; } = new();
+    public List<string> YtArtists { get; set; } = new();          // subscribed artists, "id\tname", for the tree
+    public bool YtShowHidden { get; set; }
     public bool VideoVisible { get; set; }
     public int VideoX { get; set; } = int.MinValue;
     public int VideoY { get; set; } = int.MinValue;

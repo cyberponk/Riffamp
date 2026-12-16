@@ -16,6 +16,7 @@ public sealed class NowPlayingWindow : SkinForm
 {
     const int FrameL = 11, FrameR = 8, FrameT = 20, FrameB = 14;
     public const int MinW = 220, MinH = 200;
+    protected override Size MinLogicalSize => new(MinW, MinH);
     const string TitleText = "NOW PLAYING";
 
     static readonly Color Green = C("#00f800"), LineNow = Color.White, LineNext = C("#2fae2f"), LineOther = C("#1f8a1f"), LinePast = C("#0f5a0f");
@@ -40,9 +41,7 @@ public sealed class NowPlayingWindow : SkinForm
     readonly System.Windows.Forms.Timer _timer;
     string? _pressed, _flash;
     DateTime _flashUntil;
-    bool _closePressed, _resizing;
-    Point _resStart;
-    Size _resSize;
+    bool _closePressed;
     Font? _font, _bold, _now, _title, _small, _smallBold, _titleBar, _mono;
     int _fontScale;
 
@@ -91,9 +90,11 @@ public sealed class NowPlayingWindow : SkinForm
         _cts = new CancellationTokenSource();
         var ct = _cts.Token;
         _key = item?.Path;
+        if (_video != null) _video.Placeholder = null;
         _cover?.Dispose(); _cover = null;
         _lyrics = null; _cur = -1; _scroll = _scrollTarget = 0;
         _track = item == null ? null : App.Library.Find(item.Path) ?? Core.YouTube.YtMusic.Find(item.Path) ?? Track.FromItem(item);
+        if (LW > 0) DoLayout();   // the YouTube buttons come and go
         _lyricsMsg = item == null ? "Play a song and its lyrics show up here." : "Looking for lyrics...";
         Invalidate();
         if (item == null) return;
@@ -102,7 +103,7 @@ public sealed class NowPlayingWindow : SkinForm
         _ = Task.Run(() => CoverArt.Load(path)).ContinueWith(task =>
         {
             if (ct.IsCancellationRequested || IsDisposed) { task.Result?.Dispose(); return; }
-            BeginInvoke(() => { if (_key == path) { _cover = task.Result; Invalidate(); } else task.Result?.Dispose(); });
+            BeginInvoke(() => { if (_key == path) { _cover = task.Result; if (_video != null) _video.Placeholder = _cover; Invalidate(); } else task.Result?.Dispose(); });
         }, TaskScheduler.Default);
         FindLyrics(t, path, ct);
     }
@@ -213,6 +214,7 @@ public sealed class NowPlayingWindow : SkinForm
         }
         if (_video == null) { _video = new VideoView(App); Controls.Add(_video); }
         if (_video.Bounds != _art) _video.Bounds = _art;
+        _video.Placeholder = _cover;
         _video.Follow();
     }
 
@@ -240,6 +242,14 @@ public sealed class NowPlayingWindow : SkinForm
         _art = new Rectangle(x, y, w, artH);
         y += artH + (artH > 0 ? pad : 0);
         _info = new Rectangle(x, y, w, infoH);
+        if (YtMusic.IsYouTube(_track?.Path) && w > 150 * u)
+        {
+            // Soranix's buttons for a YouTube Music song: open it there, download it
+            int bw2 = 78 * u, bh = 18 * u;
+            _buttons.Add((new Rectangle(_info.Right - bw2, _info.Y + 1 * u, bw2, bh), "ytopen", "YouTube ↗"));
+            _buttons.Add((new Rectangle(_info.Right - bw2, _info.Y + 1 * u + bh + 2 * u, bw2, bh), "ytdl", "Download"));
+            _info.Width -= bw2 + 6 * u;
+        }
         y = _info.Bottom + pad;
         _lyr = lyrics ? new Rectangle(x, y, w, Math.Max(0, bottom - y)) : Rectangle.Empty;
         if (lyrics)
@@ -270,7 +280,8 @@ public sealed class NowPlayingWindow : SkinForm
         return (int)Math.Ceiling(TextRenderer.MeasureText(TitleText, _titleBar).Width / (double)S) + 6;
     }
 
-    protected override void Render(Graphics g) => DrawGenFrame(g, TitleWidthL(), _closePressed);
+    bool _letterTitle;
+    protected override void Render(Graphics g) => _letterTitle = DrawGenFrameTitled(g, TitleText, App.Skin.GenLetters == null ? TitleWidthL() : 0, _closePressed);
 
     const TextFormatFlags One = TextFormatFlags.PreserveGraphicsClipping | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis;
     const TextFormatFlags Wrap = TextFormatFlags.PreserveGraphicsClipping | TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak | TextFormatFlags.HorizontalCenter;
@@ -280,7 +291,7 @@ public sealed class NowPlayingWindow : SkinForm
         EnsureFonts();
         if (_tabs.IsEmpty) DoLayout();
         var gen = App.Skin.Gen;
-        TextRenderer.DrawText(g, TitleText, _titleBar, new Rectangle(0, 0, ClientSize.Width, FrameT * s), gen.WinText,
+        if (!_letterTitle) TextRenderer.DrawText(g, TitleText, _titleBar, new Rectangle(0, 0, ClientSize.Width, FrameT * s), gen.WinText,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
         using var black = new SolidBrush(Color.Black);
 
@@ -429,7 +440,6 @@ public sealed class NowPlayingWindow : SkinForm
     // ---------------------------------------------------------------- mouse
 
     Rectangle CloseRect => new(ClientSize.Width - 13 * S, 3 * S, 11 * S, 11 * S);
-    Rectangle GripRect => new(ClientSize.Width - 14 * S, ClientSize.Height - 14 * S, 14 * S, 14 * S);
 
     protected override void OnMouseDown(MouseEventArgs e)
     {
@@ -448,7 +458,6 @@ public sealed class NowPlayingWindow : SkinForm
             else BeginMove();
             return;
         }
-        if (GripRect.Contains(p)) { _resizing = true; _resStart = Cursor.Position; _resSize = new Size(LW, LH); return; }
         foreach (var (r, id, _) in _buttons)
             if (r.Contains(p)) { _pressed = id; Invalidate(r); return; }
         if (_lyr.Contains(p) && _lyrics is { Synced: true } ly)
@@ -469,21 +478,12 @@ public sealed class NowPlayingWindow : SkinForm
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        if (_resizing)
-        {
-            var c = Cursor.Position;
-            int w = Math.Max(MinW, _resSize.Width + (c.X - _resStart.X) / S);
-            int h = Math.Max(MinH, _resSize.Height + (c.Y - _resStart.Y) / S);
-            if (w != LW || h != LH) { SetLogicalSize(w, h); App.S.NpW = w; App.S.NpH = h; }
-        }
-        Cursor = _resizing || GripRect.Contains(e.Location) ? Cursors.SizeNWSE
-            : _lyrics is { Synced: true } && _lineRects.Any(l => l.r.Contains(e.Location)) ? Cursors.Hand : Cursors.Default;
+        Cursor = _lyrics is { Synced: true } && _lineRects.Any(l => l.r.Contains(e.Location)) ? Cursors.Hand : Cursors.Default;
     }
 
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
-        if (_resizing) { _resizing = false; App.SaveLayout(); return; }
         if (_closePressed)
         {
             _closePressed = false;
@@ -500,10 +500,32 @@ public sealed class NowPlayingWindow : SkinForm
             case "cover": ToggleCover(); break;
             case "lyrics": ToggleLyrics(); break;
             case "video": ToggleVideo(); break;
+            case "ytopen": if (YtMusic.IdOf(_track?.Path) is { } oid) App.OpenUrl(YtMusic.UrlOf(oid)); break;
+            case "ytdl": Download(); break;
             case "earlier": ShiftLyrics(+100); break;   // lyrics come too early: show them later
             case "later": ShiftLyrics(-100); break;
             case "search": SearchLyrics(); break;
         }
+    }
+
+    bool _downloading;
+
+    /// <summary>The YouTube Music song as an MP3 in Music\Rinamp Downloads (as the library's Download).</summary>
+    void Download()
+    {
+        if (_track is not { } t || !YtMusic.IsYouTube(t.Path) || _downloading) return;
+        _downloading = true;
+        Flash("Downloading...");
+        YtDownload.Save(t, CancellationToken.None).ContinueWith(task =>
+        {
+            if (IsDisposed) return;
+            BeginInvoke(() =>
+            {
+                _downloading = false;
+                if (task.IsFaulted) { App.LogError("download " + t.Path + ": " + task.Exception!.GetBaseException()); Flash("Download failed: " + task.Exception!.GetBaseException().Message); }
+                else Flash("Saved in Music\\Rinamp Downloads");
+            });
+        }, TaskScheduler.Default);
     }
 
     // cover and video share the top; something always shows
@@ -556,6 +578,12 @@ public sealed class NowPlayingWindow : SkinForm
         m.Items.Add("Reset lyrics timing", null, (_, _) => { App.S.LyricsOffsetMs = 0; Invalidate(); });
         if (_lyrics is { } l && (l.Plain is { Length: > 0 } || l.Synced))
             m.Items.Add("Copy lyrics", null, (_, _) => App.CopyText(l.Synced ? string.Join(Environment.NewLine, l.Lines.Select(x => x.Text)) : l.Plain!));
+        if (YtMusic.IdOf(_track?.Path) is { } yid)
+        {
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add("Open on YouTube Music", null, (_, _) => App.OpenUrl(YtMusic.UrlOf(yid)));
+            m.Items.Add("Download as MP3", null, (_, _) => Download());
+        }
         if (_track != null && !SingleInstance.IsUrl(_track.Path))
         {
             var path = _track.Path;

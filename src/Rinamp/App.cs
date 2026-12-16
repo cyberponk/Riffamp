@@ -413,6 +413,13 @@ public sealed class App : IDisposable
         if (i >= 0) PlayIndex(i);
     }
 
+    /// <summary>Opens a web address in the default browser.</summary>
+    public void OpenUrl(string url)
+    {
+        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose(); }
+        catch (Exception ex) { ShowError("Could not open the browser: " + ex.Message); }
+    }
+
     public void OpenUrlDialog()
     {
         if (Dialogs.AskUrl(Main) is { } url) AddPaths(new[] { url }, replace: true, play: true);
@@ -1326,6 +1333,13 @@ public sealed class App : IDisposable
         }
         ApplyEqPreset(EqWindow.Presets[3].bands);
         void Save(SkinForm f, string name) { using var b = f.Snapshot(); b.Save(Path.Combine(dir, name), System.Drawing.Imaging.ImageFormat.Png); }
+        void WithCovers(SkinForm f, string name)
+        {
+            f.Snapshot().Dispose();   // asks for the covers on screen
+            var until = DateTime.UtcNow.AddSeconds(20);
+            while (UI.CoverThumbs.Busy && DateTime.UtcNow < until) { Application.DoEvents(); Thread.Sleep(50); }
+            Save(f, name);
+        }
         Save(Main, "main.png");
         Save(EqWin, "eq.png");
         Save(LibWin, "library.png");
@@ -1333,13 +1347,13 @@ public sealed class App : IDisposable
         {
             if (ytq == "discover") LibWin.ShowYtDiscover(Task.Run(() => Core.YouTube.YtMusic.Discover(CancellationToken.None)).Result);
             else LibWin.ShowYtResults(ytq, Task.Run(() => Core.YouTube.YtMusic.SearchSongs(ytq, CancellationToken.None)).Result);
-            Save(LibWin, "library-yt.png");
+            WithCovers(LibWin, "library-yt.png");
         }
         LibWin.ShowView(new ViewKey(ViewKind.Albums));
         Save(LibWin, "library-albums.png");
         LibWin.SetLogicalSize(640, 500);
         LibWin.ShowView(new ViewKey(ViewKind.AllSongs));
-        Save(LibWin, "library-tall.png");
+        WithCovers(LibWin, "library-tall.png");
         NpWin.LoadForRender(60_000);
         Save(NpWin, "nowplaying.png");
         using (var prefs = new PreferencesWindow(this) { StartPosition = FormStartPosition.Manual, Location = new Point(-5000, 0) })

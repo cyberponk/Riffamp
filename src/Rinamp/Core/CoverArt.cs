@@ -12,7 +12,7 @@ public static class CoverArt
     public static Bitmap? Load(string path, int max = 640)
     {
         if (YouTube.YtMusic.IdOf(path) is { } ytId)
-            return YouTube.YtMusic.CoverBytes(ytId) is { } yb ? Decode(yb, max) : null;
+            return (max <= 160 ? YouTube.YtMusic.ThumbBytes(ytId) : YouTube.YtMusic.CoverBytes(ytId)) is { } yb ? Decode(yb, max) : null;
         if (SingleInstance.IsUrl(path)) return null;
         try
         {
@@ -40,7 +40,7 @@ public static class CoverArt
         return null;
     }
 
-    static Bitmap? Decode(byte[] bytes, int max)
+    public static Bitmap? Decode(byte[] bytes, int max)
     {
         try
         {

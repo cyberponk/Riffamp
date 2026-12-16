@@ -123,6 +123,65 @@ public sealed class Skin : IDisposable
         return dst;
     }
 
+    // ---------------------------------------------------------------- the title letters of gen.bmp
+
+    (int x, int w)[]? _letters;
+    bool _lettersRead;
+
+    /// <summary>
+    /// The letters A-Z the skin draws for its general windows' titles (gen.bmp: lit at y 88, dim at
+    /// y 96, each between two marker columns), as Winamp's own library window shows its title. Null
+    /// when the skin has none.
+    /// </summary>
+    public (int x, int w)[]? GenLetters
+    {
+        get
+        {
+            if (_lettersRead) return _letters;
+            _lettersRead = true;
+            var b = Get("gen");
+            if (b == null || b.Height < 103 || b.Width < 160) return null;
+            var mark = b.GetPixel(0, 88).ToArgb();
+            var bg = b.GetPixel(1, 88).ToArgb();
+            if (mark == bg) return null;
+            var cols = new List<int>();
+            for (int x = 0; x < b.Width; x++) if (b.GetPixel(x, 88).ToArgb() == mark) cols.Add(x);
+            if (cols.Count < 26) return null;
+            var list = new List<(int, int)>();
+            for (int i = 0; i < 25; i++) list.Add((cols[i] + 1, cols[i + 1] - cols[i] - 1));
+            // Z: up to the next mark, else to its last inked column
+            int zx = cols[25] + 1, zEnd = cols.Count > 26 ? cols[26] : zx;
+            if (cols.Count <= 26)
+                for (int x = zx; x < Math.Min(b.Width, zx + 12); x++)
+                    for (int y = 89; y <= 94; y++) if (b.GetPixel(x, y).ToArgb() != bg) zEnd = x + 1;
+            list.Add((zx, Math.Max(1, zEnd - zx)));
+            if (list.Any(l => l.Item2 <= 0 || l.Item2 > 12)) return null;
+            return _letters = list.ToArray();
+        }
+    }
+
+    const int SpaceW = 5;
+
+    /// <summary>Width of a title in the skin's title letters (skin pixels).</summary>
+    public int GenTextWidth(string text) =>
+        GenLetters is { } l ? text.ToUpperInvariant().Sum(c => c is >= 'A' and <= 'Z' ? l[c - 'A'].w : SpaceW) : 0;
+
+    /// <summary>Draws a title in the skin's title letters, lit or dim, its top-left at (x, y).</summary>
+    public void DrawGenText(Graphics g, string text, int x, int y, bool active)
+    {
+        if (GenLetters is not { } l) return;
+        foreach (var c in text.ToUpperInvariant())
+        {
+            if (c is >= 'A' and <= 'Z')
+            {
+                var (sx, w) = l[c - 'A'];
+                Draw(g, "gen", sx, active ? 88 : 96, w, 7, x, y);
+                x += w;
+            }
+            else x += SpaceW;
+        }
+    }
+
     public Bitmap? Get(string name) => _bmp.TryGetValue(name, out var b) ? b : _fallback?.Get(name);
 
     /// <summary>Draws part of one of the skin's bitmaps (all coordinates in skin pixels).</summary>

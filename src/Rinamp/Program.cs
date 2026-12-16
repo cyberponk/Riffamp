@@ -94,6 +94,43 @@ static class Program
                 foreach (var t in d.Take(8)) log.WriteLine($"  {t.Path} | {t.Title} | {t.Artist} | {t.Album} | {t.DurationMs / 1000}s");
                 return;
             }
+            if (words.StartsWith("kinds:"))
+            {
+                var q = words[6..];
+                foreach (var kind in new[] { "all", "songs", "videos" })
+                {
+                    var l = Core.YouTube.YtMusic.Search(q, kind, default).GetAwaiter().GetResult();
+                    log.WriteLine($"{kind}: {l.Count}, videos {l.Count(t => Core.YouTube.YtMusic.IsVideo(t.Path))}");
+                    foreach (var t in l.Take(4)) log.WriteLine($"  {t.Title} | {t.Artist} | video={Core.YouTube.YtMusic.IsVideo(t.Path)}");
+                }
+                var aid = Core.YouTube.YtMusic.FindArtist(q, default).GetAwaiter().GetResult();
+                log.WriteLine($"artist id {aid}");
+                if (aid != null)
+                {
+                    var songs = Core.YouTube.YtMusic.ArtistSongs(aid, default).GetAwaiter().GetResult();
+                    log.WriteLine($"artist songs: {songs.Count}");
+                    foreach (var t in songs.Take(3)) log.WriteLine($"  {t.Title} | {t.Artist} | {t.Album}");
+                    var albums = Core.YouTube.YtMusic.ArtistAlbums(aid, default).GetAwaiter().GetResult();
+                    log.WriteLine($"albums: {albums.Count}");
+                    foreach (var a in albums.Take(4)) log.WriteLine($"  {a.id} | {a.name} | {a.sub}");
+                    if (albums.Count > 0)
+                    {
+                        var al = Core.YouTube.YtMusic.AlbumSongs(albums[0].id, default).GetAwaiter().GetResult();
+                        log.WriteLine($"album songs: {al.Count}");
+                        foreach (var t in al.Take(3)) log.WriteLine($"  {t.Title} | {t.Artist} | {t.Album} | {Core.YouTube.YtMusic.CoverUrl(Core.YouTube.YtMusic.IdOf(t.Path)!)}");
+                        var dl = Environment.GetEnvironmentVariable("RINAMP_DL_DIR");
+                        if (dl != null && al.Count > 0)
+                        {
+                            Core.YouTube.YtDownload.FolderOverride = dl;
+                            sw.Restart();
+                            var f = Core.YouTube.YtDownload.Save(al[0], default).GetAwaiter().GetResult();
+                            using var tf = TagLib.File.Create(f);
+                            log.WriteLine($"downloaded {f} {new FileInfo(f).Length} bytes in {sw.ElapsedMilliseconds} ms; tags {tf.Tag.FirstPerformer} - {tf.Tag.Title} [{tf.Tag.Album}] pics {tf.Tag.Pictures.Length}; {tf.Properties.AudioBitrate} kbps {tf.Properties.Duration}");
+                        }
+                    }
+                }
+                return;
+            }
             var list = Core.YouTube.YtMusic.SearchSongs(words, default).GetAwaiter().GetResult();
             log.WriteLine($"search: {list.Count} songs in {sw.ElapsedMilliseconds} ms");
             foreach (var t in list.Take(5)) log.WriteLine($"  {t.Path} | {t.Title} | {t.Artist} | {t.Album} | {t.DurationMs / 1000}s | {Core.YouTube.YtMusic.CoverUrl(Core.YouTube.YtMusic.IdOf(t.Path)!)}");

@@ -19,6 +19,7 @@ public sealed class VideoView : Panel
     bool _ready, _starting;
     string? _id;            // the video shown
     int _seq, _retries;
+    bool _framed;           // a picture came: until then the placeholder shows, not a black box
     readonly System.Windows.Forms.Timer _sync;
 
     public VideoView(App app)
@@ -59,8 +60,39 @@ public sealed class VideoView : Panel
     {
         if (Note == text) return;
         Note = text;
-        if (_web != null) _web.Visible = text.Length == 0;
+        PlaceWeb();
         Invalidate();
+    }
+
+    Image? _placeholder;
+
+    /// <summary>Shown until the video's first picture (the song's cover, so turning the video on doesn't flash).</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public Image? Placeholder { get => _placeholder; set { if (_placeholder == value) return; _placeholder = value; if (!_framed) Invalidate(); } }
+
+    bool WebShown => Note.Length == 0 && _framed;
+
+    /// <summary>
+    /// The engine's window fills the view once a picture came; until then (or with a note) it waits just
+    /// outside it, still "visible": a WebView2 that was never shown hangs when it is closed.
+    /// </summary>
+    void PlaceWeb()
+    {
+        if (_web == null) return;
+        _web.Bounds = WebShown ? ClientRectangle : new Rectangle(Width + 10, 0, Math.Max(1, Width), Math.Max(1, Height));
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        if (_placeholder is { } img && Note.Length == 0 && !_framed)
+        {
+            e.Graphics.Clear(Color.Black);
+            double k = Math.Min(Width / (double)img.Width, Height / (double)img.Height);
+            int w = (int)(img.Width * k), h = (int)(img.Height * k);
+            e.Graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            e.Graphics.DrawImage(img, (Width - w) / 2, (Height - h) / 2, w, h);
+        }
+        else base.OnPaintBackground(e);
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -72,7 +104,7 @@ public sealed class VideoView : Panel
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
     }
 
-    protected override void OnResize(EventArgs e) { base.OnResize(e); Invalidate(); }
+    protected override void OnResize(EventArgs e) { base.OnResize(e); PlaceWeb(); Invalidate(); }
 
     async void Start()
     {
@@ -82,7 +114,8 @@ public sealed class VideoView : Panel
         {
             var env = await WebEnv.Get();
             if (IsDisposed) return;
-            _web = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.Black, Visible = Note.Length == 0 };
+            _web = new WebView2 { DefaultBackgroundColor = Color.Black };
+            PlaceWeb();
             Controls.Add(_web);
             await _web.EnsureCoreWebView2Async(env);
             if (IsDisposed || _web == null) return;
@@ -141,6 +174,11 @@ public sealed class VideoView : Panel
     {
         if (msg == "dbl") { DoubleClicked?.Invoke(); return; }
         if (msg == "esc") { EscapePressed?.Invoke(); return; }
+        if (msg == "frame")
+        {
+            if (!_framed) { _framed = true; PlaceWeb(); Invalidate(); }
+            return;
+        }
         // YouTube now and then refuses an address it just gave: ask for a new one, twice at most
         if (msg == "error" && _id != null && _retries++ < 2) Load(_id, true);
         else if (msg == "error") SetNote("YouTube did not send this video.");
@@ -167,6 +205,7 @@ public sealed class VideoView : Panel
         _sync.Stop();
         _seq++;
         _ready = false;
+        _framed = false;
         _id = null;
         if (_web != null) { Controls.Remove(_web); _web.Dispose(); _web = null; }
     }
@@ -187,6 +226,8 @@ public sealed class VideoView : Panel
         function load(url, t, p) { want = t; playing = p; v.src = url; v.load(); }
         function unload() { v.removeAttribute('src'); v.load(); }
         v.addEventListener('loadedmetadata', () => { v.currentTime = want; if (playing) v.play().catch(() => {}); });
+        v.addEventListener('seeked', () => chrome.webview.postMessage('frame'), { once: true });
+        v.addEventListener('playing', () => chrome.webview.postMessage('frame'));
         document.addEventListener('dblclick', () => chrome.webview.postMessage('dbl'));
         document.addEventListener('keydown', e => { if (e.key === 'Escape') chrome.webview.postMessage('esc'); });
         v.addEventListener('error', () => { if (v.getAttribute('src')) chrome.webview.postMessage('error'); });

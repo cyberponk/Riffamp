@@ -14,7 +14,10 @@ Works now:
   Recently played / Most played; My playlists; folder tree; search with Soranix's commands
   (`artist:"Name" album: title: year:1990-1999`); movable splitter; columns that can be moved, resized,
   shown or hidden; Soranix's song menu (play, add to queue, add to My playlists, favorites, sleep timer,
-  go to artist/album, share)
+  go to artist/album, share); album covers in the # column and beside the list's title (tags, or
+  cover/folder pictures in the song's folder; YouTube Music's covers); double-click a column edge to fit it
+- Library, Now Playing and Video windows resize from their right and bottom edges; all windows snap to
+  each other's edges while moved or resized; window titles in the skin's own letters
 - Now Playing window (Alt+N, or the library's Now Playing button), like Soranix's: cover art (from the
   song's tags or cover/folder images), lyrics (the song's .lrc or tags, else LRCLIB, kept on disk) that
   follow the song (click a line to go there; ◀ ▶ shift them; Search picks other lyrics)
@@ -34,7 +37,13 @@ Works now:
 - YouTube Music in the library: Discover new music (YouTube Music's home page: picked for you when
   signed in, popular mixes otherwise); Sign in to YouTube Music (Google's own page in a WebView2 window
   that closes when you're in) for Liked music and your playlists; F5 gets a list again. The sign-in is
-  kept encrypted for your Windows user only (`youtube-signin.dat`); Sign out deletes it
+  kept encrypted for your Windows user only (`youtube-signin.dat`); Sign out (right-click YouTube
+  Music) deletes it. Signed in: Artists (the ones you subscribed to: their songs, and their albums
+  under each), new playlists, hide playlists (Show hidden shows them struck through), Remove from
+  playlist / Remove from Liked music (also Delete), Save to Liked music, Add to a YouTube Music playlist
+- Soranix's All / Songs / Videos buttons on YouTube Music lists, and Download: the songs as tagged MP3s
+  (192 kbps, with the cover) in `Music\Rinamp Downloads`; the Now Playing window has Download and
+  YouTube ↗ (opens the song on YouTube Music) too
 - Videos of YouTube songs: the Video window (Alt+V; double-click for full screen) or the Now Playing
   window's Video tab. Rinamp plays the sound and keeps the silent video in step with it, in Windows' Edge
   WebView2 engine (no YouTube player, no ads). The engine runs only while a video shows (about 130 MB
