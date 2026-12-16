@@ -259,11 +259,12 @@ public sealed class App : IDisposable
         _rg = it.IsUrl || S.ReplayGainMode == 0 ? ReplayGain.None : ReplayGain.Read(it.Path);
         Engine.Gain = GainFactor();
         int seq = ++_playSeq;
+        PrefetchNext();
         if (Core.YouTube.YtMusic.IdOf(it.Path) is { } ytId)
         {
             Engine.Close();
             bool firstTime = !File.Exists(Core.YouTube.YtDlp.Exe);
-            ShowNote(firstTime ? "Getting yt-dlp for YouTube songs (once, 23 MB)..." : "Loading from YouTube Music...", firstTime ? 90000 : 15000);
+            ShowNote(firstTime ? "Getting yt-dlp for YouTube songs (once, 24 MB)..." : "Loading from YouTube Music...", firstTime ? 90000 : 15000);
             if (Core.YouTube.YtMusic.Find(it.Path) == null) DescribeYt(it, ytId);
             Core.YouTube.YtMusic.AudioFile(ytId, CancellationToken.None).ContinueWith(t =>
             {
@@ -317,6 +318,21 @@ public sealed class App : IDisposable
         KickTimer();
     }
 
+    /// <summary>
+    /// The next YouTube Music songs are fetched while this one loads and plays, so they start at once:
+    /// with Shuffle, the next one (picked ahead); otherwise the next two.
+    /// </summary>
+    void PrefetchNext()
+    {
+        var ahead = new List<int>();
+        int n = Pl.PeekNext(S.Shuffle, S.Repeat);
+        if (n >= 0) ahead.Add(n);
+        if (!S.Shuffle && n >= 0 && n + 1 < Pl.Count) ahead.Add(n + 1);
+        foreach (var i in ahead)
+            if (i != Pl.Current && Core.YouTube.YtMusic.IdOf(Pl.Items[i].Path) is { } id)
+                _ = Core.YouTube.YtMusic.AudioFile(id, CancellationToken.None).ContinueWith(_ => { }, TaskScheduler.Default);
+    }
+
     void StartPlaying(PlaylistItem it, string file, TimeSpan? startAt, int index, NAudio.Wave.WaveStream? opened = null)
     {
         try
@@ -330,9 +346,7 @@ public sealed class App : IDisposable
             Main.TrackChanged();
         }
         catch (Exception ex) { PlayFailed(it, ex); return; }
-        // the next YouTube Music song is fetched while this one plays, so it starts right away
-        if (!S.Shuffle && index + 1 < Pl.Count && Core.YouTube.YtMusic.IdOf(Pl.Items[index + 1].Path) is { } nextId)
-            _ = Core.YouTube.YtMusic.AudioFile(nextId, CancellationToken.None).ContinueWith(_ => { }, TaskScheduler.Default);
+
     }
 
     /// <summary>A YouTube song known only by its address: its title, artist and length, asked from YouTube.</summary>
@@ -594,7 +608,7 @@ public sealed class App : IDisposable
         Main.Invalidate();
     }
 
-    public void ToggleShuffle() { S.Shuffle = !S.Shuffle; Main.Invalidate(); }
+    public void ToggleShuffle() { S.Shuffle = !S.Shuffle; if (Pl.CurrentItem != null) PrefetchNext(); Main.Invalidate(); }
     public void ToggleRepeat() { S.Repeat = !S.Repeat; Main.Invalidate(); }
 
     // ---------------------------------------------------------------- equalizer

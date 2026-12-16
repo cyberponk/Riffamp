@@ -6,23 +6,22 @@ namespace Rinamp.Core.YouTube;
 /// <summary>
 /// yt-dlp (https://github.com/yt-dlp/yt-dlp, Unlicense): the first way Rinamp fetches a YouTube Music
 /// song, because it follows YouTube's changes within days. It isn't in Rinamp's package: the first
-/// YouTube song downloads it (about 23 MB) into Rinamp's data folder (Tools\yt-dlp.exe), and it
-/// updates itself every few days. It runs only while a song is fetched, with no window.
-/// If it can't be got or fails, YoutubeExplode (inside Rinamp) is tried next.
+/// YouTube song downloads it (24 MB, its folder build: it starts in half a second, where the
+/// single-file one unpacks itself for 1.5 s on every run) into Rinamp's data folder (Tools\yt-dlp).
+/// Every 3 days Rinamp asks GitHub for its latest version and gets it if newer. It runs only while a
+/// song is fetched, with no window. If it can't be got or fails, YoutubeExplode is tried next.
 /// </summary>
 public static class YtDlp
 {
-    const string DownloadUrl = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe";
+    const string ZipUrl = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_win.zip";
+    const string LatestApi = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest";
     static readonly TimeSpan UpdateEvery = TimeSpan.FromDays(3);
     static readonly SemaphoreSlim Gate = new(1, 1);
     static readonly HttpClient Http = MakeClient();
 
-    public static string Dir => Path.Combine(AppPaths.DataDir, "Tools");
+    public static string Dir => Path.Combine(AppPaths.DataDir, "Tools", "yt-dlp");
     public static string Exe => Path.Combine(Dir, "yt-dlp.exe");
-    static string Stamp => Path.Combine(Dir, "yt-dlp.checked");
-
-    /// <summary>Shown while it is being got the first time.</summary>
-    public static bool Getting { get; private set; }
+    static string Stamp => Path.Combine(Dir, "checked.txt");
 
     static HttpClient MakeClient()
     {
@@ -31,34 +30,51 @@ public static class YtDlp
         return h;
     }
 
-    /// <summary>yt-dlp's path, downloaded first if needed; updated now and then (in the background).</summary>
+    /// <summary>yt-dlp's path, downloaded first if needed; a newer version is looked for now and then (in the background).</summary>
     public static async Task<string> Ensure(CancellationToken ct)
     {
         if (!File.Exists(Exe))
         {
             await Gate.WaitAsync(ct).ConfigureAwait(false);
-            try
-            {
-                if (!File.Exists(Exe))
-                {
-                    Getting = true;
-                    Directory.CreateDirectory(Dir);
-                    var part = Exe + ".part";
-                    using (var r = await Http.GetAsync(DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
-                    {
-                        r.EnsureSuccessStatusCode();
-                        await using var f = File.Create(part);
-                        await r.Content.CopyToAsync(f, ct).ConfigureAwait(false);
-                    }
-                    if (new FileInfo(part).Length < 1_000_000) throw new IOException("yt-dlp came incomplete");
-                    File.Move(part, Exe, true);
-                    File.WriteAllText(Stamp, DateTime.UtcNow.ToString("o"));
-                }
-            }
-            finally { Getting = false; Gate.Release(); }
+            try { if (!File.Exists(Exe)) await Install(ct).ConfigureAwait(false); }
+            finally { Gate.Release(); }
         }
         else if (DateTime.UtcNow - LastChecked() > UpdateEvery) _ = Task.Run(Update);
         return Exe;
+    }
+
+    /// <summary>The folder build, unpacked beside and then put in place (a half-done one is never used).</summary>
+    static async Task Install(CancellationToken ct)
+    {
+        var tools = Path.GetDirectoryName(Dir)!;
+        Directory.CreateDirectory(tools);
+        var zip = Path.Combine(tools, "yt-dlp_win.zip.part");
+        var fresh = Path.Combine(tools, "yt-dlp.new");
+        try
+        {
+            using (var r = await Http.GetAsync(ZipUrl, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
+            {
+                r.EnsureSuccessStatusCode();
+                await using var f = File.Create(zip);
+                await r.Content.CopyToAsync(f, ct).ConfigureAwait(false);
+            }
+            if (Directory.Exists(fresh)) Directory.Delete(fresh, true);
+            System.IO.Compression.ZipFile.ExtractToDirectory(zip, fresh);
+            // (the exe may sit in a folder of its own inside the zip)
+            var exe = Directory.EnumerateFiles(fresh, "yt-dlp.exe", SearchOption.AllDirectories).FirstOrDefault()
+                ?? throw new IOException("yt-dlp's download has no yt-dlp.exe");
+            var root = Path.GetDirectoryName(exe)!;
+            if (Directory.Exists(Dir)) Directory.Delete(Dir, true);
+            Directory.Move(root, Dir);
+            File.WriteAllText(Stamp, DateTime.UtcNow.ToString("o"));
+            // the single-file build an earlier Rinamp got
+            try { File.Delete(Path.Combine(tools, "yt-dlp.exe")); File.Delete(Path.Combine(tools, "yt-dlp.checked")); } catch { }
+        }
+        finally
+        {
+            try { File.Delete(zip); } catch { }
+            try { if (Directory.Exists(fresh)) Directory.Delete(fresh, true); } catch { }
+        }
     }
 
     static DateTime LastChecked()
@@ -68,16 +84,21 @@ public static class YtDlp
 
     static int _updating;
 
-    /// <summary>yt-dlp's own update (-U), between fetches.</summary>
+    /// <summary>GitHub's latest yt-dlp version against ours; the new one is got if it differs.</summary>
     static async Task Update()
     {
         if (Interlocked.Exchange(ref _updating, 1) == 1) return;
         try
         {
             File.WriteAllText(Stamp, DateTime.UtcNow.ToString("o"));
+            using var doc = System.Text.Json.JsonDocument.Parse(await Http.GetStringAsync(LatestApi).ConfigureAwait(false));
+            var latest = doc.RootElement.GetProperty("tag_name").GetString() ?? "";
+            var (_, mine, _) = await RunOut(new[] { "--version" }, TimeSpan.FromSeconds(30), CancellationToken.None).ConfigureAwait(false);
+            if (latest.Length == 0 || mine.Trim() == latest) return;
             await Gate.WaitAsync().ConfigureAwait(false);
-            try { await Run(new[] { "-U" }, TimeSpan.FromMinutes(3), CancellationToken.None).ConfigureAwait(false); }
+            try { await Install(CancellationToken.None).ConfigureAwait(false); }
             finally { Gate.Release(); }
+            YtMusic.Diag?.Invoke($"yt-dlp updated from {mine.Trim()} to {latest}");
         }
         catch (Exception ex) { YtMusic.Diag?.Invoke("yt-dlp update: " + ex.Message); }
         finally { _updating = 0; }
@@ -98,7 +119,7 @@ public static class YtDlp
             Gate.Release();
             var (code, err) = await Run(new[]
             {
-                "-f", "234/233/140/bestaudio[ext=m4a]", "--no-playlist", "--no-part", "--no-progress", "--no-warnings",
+                "-f", "234/233/140/bestaudio[ext=m4a]", "-N", "8", "--no-playlist", "--no-part", "--no-progress", "--no-warnings",
                 "--ignore-config", "--no-cache-dir", "--no-mtime", "-q", "-o", Path.Combine(tmp, "a.%(ext)s"),
                 "https://music.youtube.com/watch?v=" + videoId,
             }, TimeSpan.FromSeconds(90), ct).ConfigureAwait(false);

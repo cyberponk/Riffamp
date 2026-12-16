@@ -345,7 +345,9 @@ public static class YtMusic
         // the library's two artist lists: Subscriptions, and Artists (those of the songs you saved)
         foreach (var corpus in new[] { "FEmusic_library_corpus_artists", "FEmusic_library_corpus_track_artists" })
         {
-        var body = new Dictionary<string, object> { ["browseId"] = corpus };
+        // (the web page's Subscriptions button sends these params: without them only the first few come)
+        var body = corpus.Contains("track") ? new Dictionary<string, object> { ["browseId"] = corpus }
+            : new Dictionary<string, object> { ["browseId"] = corpus, ["params"] = "ggMCCAU=" };
         int pages = 0;
         for (; pages < 60; pages++)
         {

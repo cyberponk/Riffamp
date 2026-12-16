@@ -1911,6 +1911,9 @@ public sealed class LibraryWindow : SkinForm
         else { _sel.Clear(); _sel.Add(i); _anchor = i; }
         _focus = i;
         Invalidate();
+        // a YouTube Music song clicked is fetched at once: a double-click (or Play) then finds it ready
+        if (_view?.Songs is { } songs && i < songs.Count && YtMusic.IdOf(songs[i].Path) is { } ytId)
+            _ = YtMusic.AudioFile(ytId, CancellationToken.None).ContinueWith(_ => { }, TaskScheduler.Default);
     }
 
     // ---------------------------------------------------------------- keyboard

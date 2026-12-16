@@ -103,7 +103,7 @@ public sealed class Playlist
     {
         Items.Clear();
         CurrentItem = null;
-        _bag.Clear(); _history.Clear();
+        _bag.Clear(); _history.Clear(); _planned = null;
         RaiseChanged();
     }
 
@@ -137,9 +137,39 @@ public sealed class Playlist
     }
 
     /// <summary>The next song's index, or -1 at the end of the list. <paramref name="wrap"/>: start over at the end.</summary>
+    PlaylistItem? _planned;   // shuffle: the next song, picked ahead (so it can be fetched while this one plays)
+
+    /// <summary>The song that will come next, without moving on (shuffle: picked now and kept for <see cref="NextIndex"/>).</summary>
+    public int PeekNext(bool shuffle, bool wrap)
+    {
+        if (Items.Count == 0) return -1;
+        if (!shuffle) { int c = Current; return c + 1 < Items.Count ? c + 1 : wrap ? 0 : -1; }
+        if (_planned == null || !Items.Contains(_planned) || _planned == CurrentItem)
+        {
+            _planned = null;
+            _bag.RemoveAll(i => !Items.Contains(i) || i == CurrentItem);
+            if (_bag.Count == 0)
+            {
+                if (!wrap && _history.Count > 0) return -1;
+                _bag.AddRange(Items.Where(i => i != CurrentItem || Items.Count == 1));
+            }
+            _planned = _bag[_rng.Next(_bag.Count)];
+            _bag.Remove(_planned);
+        }
+        return Items.IndexOf(_planned);
+    }
+
     public int NextIndex(bool shuffle, bool wrap)
     {
         if (Items.Count == 0) return -1;
+        if (shuffle && _planned != null && Items.Contains(_planned) && _planned != CurrentItem)
+        {
+            var p = _planned;
+            _planned = null;
+            if (CurrentItem != null) _history.Push(CurrentItem);
+            return Items.IndexOf(p);
+        }
+        _planned = null;
         if (shuffle)
         {
             _bag.RemoveAll(i => !Items.Contains(i) || i == CurrentItem);

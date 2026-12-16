@@ -55,9 +55,11 @@ Works now:
   `Decoders` (licences there; WV, MPC and SPC are decoded once into a WAV in `Cache\Decoded`);
   internet streams (Ctrl+L)
 - YouTube songs are fetched by yt-dlp first (it follows YouTube's changes within days): the first
-  YouTube song downloads it once (23 MB) into the data folder's `Tools`, it updates itself every 3
-  days and runs only while a song is fetched (about 5 s a song; the next one is fetched while this one
-  plays). If it fails, YoutubeExplode (inside Rinamp) is tried
+  YouTube song downloads its folder build once (24 MB) into the data folder's `Tools\yt-dlp`; every
+  3 days Rinamp gets a newer version if there is one. It runs only while a song is fetched (about 4 s
+  a song, hidden: the next song is fetched while this one loads and plays, with Shuffle too, and a
+  YouTube song clicked in the library is fetched before the double-click). If it fails,
+  YoutubeExplode (inside Rinamp) is tried
 - Right-clicking a row of the library's tree selects it (opens its list) before its menu shows
 - Shuffled mix (right-click Shuffle on the main window): tick Liked music, each YouTube Music playlist,
   local music and each music folder, then Play shuffled mix; "Fewer switches" plays a few songs in a
