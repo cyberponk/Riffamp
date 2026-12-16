@@ -6,7 +6,8 @@
     <Nullable>enable</Nullable>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
-    <AssemblyName>Rinamp</AssemblyName>
+    <!-- Rinamp.exe is the starter (src\Launcher); it starts this, the player -->
+    <AssemblyName>Rinamp.App</AssemblyName>
     <RootNamespace>Rinamp</RootNamespace>
     <Version>0.1.0</Version>
     <Product>Rinamp</Product>

@@ -109,7 +109,9 @@ public static class FileTypes
     public const string ProgId = "Rinamp.AudioFile";
     public static string ClassesRoot { get; set; } = @"Software\Classes";
 
-    static string Exe => Environment.ProcessPath ?? Application.ExecutablePath;
+    /// <summary>Rinamp.exe, the starter that finds .NET (the player itself is Rinamp.App.exe).</summary>
+    static string Exe => Path.Combine(AppContext.BaseDirectory, "Rinamp.exe") is var starter && File.Exists(starter)
+        ? starter : Environment.ProcessPath ?? Application.ExecutablePath;
 
     public static bool IsRegistered()
     {

@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Rinamp.exe: a small starter on .NET Framework 4.8 (part of every Windows 10/11). It finds the
+    .NET runtime the player (Rinamp.App.exe) needs, or downloads it once for this user, then starts it.
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <AssemblyName>Rinamp</AssemblyName>
+    <RootNamespace>RinampLauncher</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Product>Rinamp</Product>
+    <Version>0.1.0</Version>
+    <ApplicationIcon>..\Rinamp\Rinamp.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <DebugType>none</DebugType>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+  </ItemGroup>
+
+</Project>

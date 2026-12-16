@@ -51,11 +51,18 @@ Backspace back · F5 rescan.
 The .NET 10 SDK lives in `Y:\tools\DOTNET-10-SDK` (not on PATH).
 
 ```
-run.cmd          rem starts Rinamp (builds it first if there is no build yet)
-run.cmd build    rem builds the latest code, then starts it
-build.cmd        rem Release build into publish\fd (needs the .NET 10 Desktop Runtime)
+run.cmd          rem closes the running Rinamp, rebuilds if the code changed, starts the new version
+run.cmd build    rem the same, always rebuilding
+build.cmd        rem Release build into publish\fd
 build.cmd sc     rem one self-contained Rinamp.exe (~49 MB, nothing to install, ~40 MB more RAM)
 ```
+
+`publish\fd` holds `Rinamp.exe`, a small starter on .NET Framework 4.8 (part of Windows), and the player,
+`Rinamp.App.exe`. The starter looks for .NET 10 in `DOTNET_ROOT`, the folders listed in `dotnet.path`
+(build.cmd writes the SDK's folder there), `%LOCALAPPDATA%\Rinamp\dotnet`, and the system-wide .NET.
+When none has it, it asks once, downloads the official runtime zips from Microsoft (~75 MB) into
+`%LOCALAPPDATA%\Rinamp\dotnet` (no administrator rights, nothing system-wide) and starts the player.
+`Rinamp /EXIT` makes the running Rinamp save and close.
 
 Debug helpers: `--render <folder>` draws every window and Preferences page to PNG; `--selftest <log> <song>`
 checks title formats, ReplayGain, fade-out, output devices and hotkeys; `--test-filetypes <log>` tries the

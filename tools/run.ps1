@@ -18,17 +18,17 @@ if (-not $stale) {
 }
 
 # Close every Rinamp started from this folder, letting it save first:
-# 1) close its main window, 2) ask it with /EXIT, 3) only then end it.
-function Running { Get-Process Rinamp -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($root, 'OrdinalIgnoreCase') } }
+# 1) ask it with /EXIT (works from the tray too), 2) close its main window, 3) only then end it.
+function Running { Get-Process Rinamp, Rinamp.App -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($root, 'OrdinalIgnoreCase') } }
 $procs = @(Running)
 if ($procs.Count -gt 0) {
     Write-Host "Closing the running Rinamp..."
-    foreach ($p in $procs) { [void]$p.CloseMainWindow() }
-    foreach ($p in $procs) { [void]$p.WaitForExit(5000) }
-    if (@(Running).Count -gt 0 -and (Test-Path $exe)) {
+    if (Test-Path $exe) {
         Start-Process -FilePath $exe -ArgumentList '/EXIT' -Wait
-        foreach ($p in @(Running)) { [void]$p.WaitForExit(8000) }
+        foreach ($p in $procs) { [void]$p.WaitForExit(8000) }
     }
+    foreach ($p in @(Running)) { [void]$p.CloseMainWindow() }
+    foreach ($p in @(Running)) { [void]$p.WaitForExit(5000) }
     foreach ($p in @(Running)) { Write-Host "Rinamp (pid $($p.Id)) did not close: ending it."; $p.Kill(); [void]$p.WaitForExit(5000) }
 }
 
