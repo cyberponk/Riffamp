@@ -8,6 +8,7 @@ public static class AppPaths
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Rinamp");
     public static string SettingsFile => Path.Combine(DataDir, "settings.json");
     public static string PlaylistFile => Path.Combine(DataDir, "playlist.m3u8");
+    public static string LibraryFile => Path.Combine(DataDir, "library.dat");
     public static string UserSkins => Path.Combine(DataDir, "Skins");
     public static string BundledSkins => Path.Combine(AppContext.BaseDirectory, "Skins");
 
@@ -26,11 +27,14 @@ public sealed class Settings
     public bool EqVisible { get; set; } = true;
     public int EqX { get; set; } = int.MinValue;
     public int EqY { get; set; } = int.MinValue;
-    public bool PlVisible { get; set; } = true;
-    public int PlX { get; set; } = int.MinValue;
-    public int PlY { get; set; } = int.MinValue;
-    public int PlW { get; set; } = 275;
-    public int PlH { get; set; } = 232;
+    public bool LibVisible { get; set; } = true;
+    public int LibX { get; set; } = int.MinValue;
+    public int LibY { get; set; } = int.MinValue;
+    public int LibW { get; set; } = 550;
+    public int LibH { get; set; } = 300;
+    public string LibView { get; set; } = "AllSongs";
+    public string? LibViewArg { get; set; }
+    public List<string> LibraryFolders { get; set; } = new();
 
     public float Volume { get; set; } = 0.8f;
     public float Balance { get; set; }
@@ -59,6 +63,7 @@ public sealed class Settings
             {
                 var s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(AppPaths.SettingsFile), Json) ?? new();
                 if (s.Bands is not { Length: 10 }) s.Bands = new float[10];
+                s.LibraryFolders ??= new();
                 return s;
             }
         }

@@ -108,7 +108,7 @@ public sealed class MainWindow : SkinForm
             sk.Draw(g, "balance", _pressed == H.Bal ? 0 : 15, 422, 14, 11, 177 + (int)((bal + 1) / 2 * 24), 58);
 
         // EQ / PL toggles
-        bool eqOn = App.EqWin.Visible, plOn = App.PlWin.Visible;
+        bool eqOn = App.EqWin.Visible, plOn = App.LibWin.Visible;
         sk.Draw(g, "shufrep", _pressed == H.Eq ? 46 : 0, eqOn ? 73 : 61, 23, 12, 219, 58);
         sk.Draw(g, "shufrep", _pressed == H.Pl ? 69 : 23, plOn ? 73 : 61, 23, 12, 242, 58);
 
@@ -293,7 +293,7 @@ public sealed class MainWindow : SkinForm
             case H.Shuffle: App.ToggleShuffle(); break;
             case H.Repeat: App.ToggleRepeat(); break;
             case H.Eq: App.ToggleEq(); break;
-            case H.Pl: App.TogglePl(); break;
+            case H.Pl: App.ToggleLibrary(); break;
             case H.About: App.ShowAbout(); break;
         }
     }

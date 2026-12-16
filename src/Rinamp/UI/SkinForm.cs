@@ -123,6 +123,7 @@ public abstract class SkinForm : Form
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
+        if (ActiveControl is TextBoxBase) return;   // typing in a text box: no player hotkeys
         if (!e.Handled && App.HandleKey(e)) { e.Handled = true; e.SuppressKeyPress = true; }
     }
 

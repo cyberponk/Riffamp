@@ -204,6 +204,7 @@ public sealed partial class MusicLibrary
         {
             // "Artist - Title.mp3" or "07 Title.mp3", as Winamp guessed from file names
             var name = LeadingTrackNo().Replace(Path.GetFileNameWithoutExtension(f.Name), "");
+            if (!name.Contains(' ') && name.Contains('_')) name = name.Replace('_', ' ');   // "Artist_-_Title"
             int dash = name.IndexOf(" - ", StringComparison.Ordinal);
             if (dash > 0 && t.Artist.Length == 0) { t.Artist = intern(name[..dash].Trim()); t.Title = name[(dash + 3)..].Trim(); }
             else t.Title = name.Trim().Length > 0 ? name.Trim() : Path.GetFileNameWithoutExtension(f.Name);

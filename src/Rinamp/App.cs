@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Rinamp.Core;
 using Rinamp.Core.Audio;
+using Rinamp.Core.Library;
 using Rinamp.UI;
 using Timer = System.Windows.Forms.Timer;
 
@@ -18,14 +19,15 @@ public sealed class App : IDisposable
     public WindowManager Windows { get; } = new();
     public MainWindow Main { get; }
     public EqWindow EqWin { get; }
-    public PlaylistWindow PlWin { get; }
+    public LibraryWindow LibWin { get; }
+    public MusicLibrary Library { get; }
     public int Scale { get; private set; }
 
     readonly Skin _baseSkin;
     readonly TagLoader _tags = new();
     readonly Timer? _timer;
     readonly bool _forRender;
-    int _failStreak, _ticks;
+    int _failStreak;
     string? _error;
     long _errorUntil;
 
@@ -48,23 +50,25 @@ public sealed class App : IDisposable
         Engine.Eq.Preamp = S.Preamp;
         for (int i = 0; i < 10; i++) Engine.Eq.SetBand(i, S.Bands[i]);
 
-        Main = new MainWindow(this);
-        EqWin = new EqWindow(this);
-        PlWin = new PlaylistWindow(this);
-        Windows.Register(Main, isMain: true);
-        Windows.Register(EqWin);
-        Windows.Register(PlWin);
-        EqWin.Owner = Main;
-        PlWin.Owner = Main;
-        PlaceWindows();
-        SetTopMost(S.OnTop);
-
+        Library = new MusicLibrary(AppPaths.LibraryFile);
+        if (!forRender || args.Length == 0) Library.Load();
         if (File.Exists(AppPaths.PlaylistFile))
         {
             try { Pl.Add(M3u.Load(AppPaths.PlaylistFile)); } catch { }
             Pl.Current = S.Current;
             _tags.Enqueue(Pl.Items);
         }
+
+        Main = new MainWindow(this);
+        EqWin = new EqWindow(this);
+        LibWin = new LibraryWindow(this);
+        Windows.Register(Main, isMain: true);
+        Windows.Register(EqWin);
+        Windows.Register(LibWin);
+        EqWin.Owner = Main;
+        LibWin.Owner = Main;
+        PlaceWindows();
+        SetTopMost(S.OnTop);
 
         Engine.Ended += OnEnded;
         if (forRender)
@@ -76,10 +80,11 @@ public sealed class App : IDisposable
         Main.Shown += (_, _) =>
         {
             if (S.EqVisible) EqWin.Show();
-            if (S.PlVisible) PlWin.Show();
+            if (S.LibVisible) LibWin.Show();
             Main.Activate();
             Main.TrackChanged();
             if (args.Length > 0) AddPaths(args, replace: true, play: true);
+            if (S.LibraryFolders.Count > 0) RescanLibrary();
         };
         Main.FormClosing += (_, _) => SaveAll();
 
@@ -102,12 +107,12 @@ public sealed class App : IDisposable
         int s = Scale;
         var main = new Point(S.MainX, S.MainY);
         if (S.MainX == int.MinValue || !OnScreen(main))
-            main = new Point(wa.Left + (wa.Width - 275 * s) / 2, wa.Top + Math.Max(0, (wa.Height - (232 + PlWin.LH) * s) / 2));
+            main = new Point(wa.Left + (wa.Width - 275 * s) / 2, wa.Top + Math.Max(0, (wa.Height - (232 + LibWin.LH) * s) / 2));
         Main.Location = main;
         var eq = new Point(S.EqX, S.EqY);
         EqWin.Location = S.EqX == int.MinValue || !OnScreen(eq) ? new Point(main.X, main.Y + 116 * s) : eq;
-        var pl = new Point(S.PlX, S.PlY);
-        PlWin.Location = S.PlX == int.MinValue || !OnScreen(pl) ? new Point(main.X, main.Y + 232 * s) : pl;
+        var lib = new Point(S.LibX, S.LibY);
+        LibWin.Location = S.LibX == int.MinValue || !OnScreen(lib) ? new Point(main.X, main.Y + 232 * s) : lib;
     }
 
     static bool OnScreen(Point p) => Screen.AllScreens.Any(sc => sc.WorkingArea.Contains(new Point(p.X + 20, p.Y + 5)));
@@ -163,9 +168,8 @@ public sealed class App : IDisposable
     void OnTick(object? sender, EventArgs e)
     {
         bool moving = Main.Tick();
-        if (_tags.TakeDirty()) { PlWin.Invalidate(); Main.Invalidate(); }
+        if (_tags.TakeDirty()) { LibWin.Invalidate(); Main.Invalidate(); }
         bool playing = Engine.State == PlayState.Playing;
-        if (playing && ++_ticks % 15 == 0 && PlWin.Visible) PlWin.InvalidateFooter();
         // fast while the analyzer moves, slow (title scroll, pause blink) otherwise
         int want = playing || moving ? 33 : 200;
         if (_timer!.Interval != want) _timer.Interval = want;
@@ -197,9 +201,9 @@ public sealed class App : IDisposable
             }
             else _failStreak = 0;
         }
+        Library.MarkPlayed(it.Path);
         Main.TrackChanged();
-        PlWin.EnsureVisible(i);
-        PlWin.Invalidate();
+        LibWin.Invalidate();
         KickTimer();
     }
 
@@ -207,7 +211,7 @@ public sealed class App : IDisposable
     {
         int next = Pl.NextIndex(S.Shuffle, S.Repeat);
         if (next >= 0) PlayIndex(next);
-        else { Engine.Close(); Main.Invalidate(); PlWin.Invalidate(); }
+        else { Engine.Close(); Main.Invalidate(); LibWin.Invalidate(); }
     }
 
     public void Play()
@@ -230,7 +234,7 @@ public sealed class App : IDisposable
     {
         Engine.Stop();
         Main.Invalidate();
-        PlWin.InvalidateFooter();
+        LibWin.Invalidate();
     }
 
     public void Next() => Step(Pl.NextIndex(S.Shuffle, wrap: true));
@@ -244,8 +248,7 @@ public sealed class App : IDisposable
             Engine.Close();
             Pl.Current = idx;
             Main.TrackChanged();
-            PlWin.EnsureVisible(idx);
-            PlWin.Invalidate();
+            LibWin.Invalidate();
         }
         else PlayIndex(idx);
     }
@@ -311,11 +314,18 @@ public sealed class App : IDisposable
         Main.Invalidate();
     }
 
-    public void TogglePl()
+    public void ToggleLibrary()
     {
-        if (PlWin.Visible) PlWin.Hide(); else PlWin.Show();
-        S.PlVisible = PlWin.Visible;
+        if (LibWin.Visible) LibWin.Hide(); else LibWin.Show();
+        S.LibVisible = LibWin.Visible;
         Main.Invalidate();
+    }
+
+    /// <summary>Now Playing window (cover, lyrics, video): for now the library's queue view.</summary>
+    public void ShowNowPlaying()
+    {
+        if (!LibWin.Visible) ToggleLibrary();
+        LibWin.ShowView(new ViewKey(ViewKind.Queue));
     }
 
     void SetTopMost(bool on)
@@ -419,10 +429,8 @@ public sealed class App : IDisposable
         });
     }
 
-    public void ShowInFolder(int i)
+    public void ShowInFolder(string p)
     {
-        if (i < 0 || i >= Pl.Count) return;
-        var p = Pl.Items[i].Path;
         if (File.Exists(p)) Process.Start("explorer.exe", $"/select,\"{p}\"");
     }
 
@@ -443,6 +451,125 @@ public sealed class App : IDisposable
             var files = lines.Where(l => l != SingleInstance.ShowCommand).ToArray();
             if (files.Length > 0) AddPaths(files, replace: true, play: true);
         });
+    }
+
+    // ---------------------------------------------------------------- library
+
+    /// <summary>The play queue (the playlist) as library tracks, for the library's Now playing view.</summary>
+    public IReadOnlyList<Track> QueueTracks()
+    {
+        var list = new List<Track>(Pl.Count);
+        foreach (var it in Pl.Items)
+        {
+            if (Library.Find(it.Path) is { } t) { list.Add(t); continue; }
+            var d = it.Display;
+            int dash = d.IndexOf(" - ", StringComparison.Ordinal);
+            list.Add(new Track
+            {
+                Dir = it.IsUrl ? "" : Path.GetDirectoryName(it.Path) ?? "",
+                Name = it.IsUrl ? it.Path : Path.GetFileName(it.Path),
+                Title = dash > 0 ? d[(dash + 3)..] : d,
+                Artist = dash > 0 ? d[..dash] : "",
+                DurationMs = (int)(it.Duration?.TotalMilliseconds ?? 0),
+                Bitrate = it.Bitrate,
+            });
+        }
+        return list;
+    }
+
+    /// <summary>Replaces the queue with <paramref name="tracks"/> and plays the one at <paramref name="start"/>.</summary>
+    public void PlayTracks(IReadOnlyList<Track> tracks, int start)
+    {
+        if (tracks.Count == 0) return;
+        Engine.Close();
+        Pl.Clear();
+        Pl.Add(tracks.Select(t => t.ToPlaylistItem()).ToList());
+        PlayIndex(Math.Clamp(start, 0, Pl.Count - 1));
+    }
+
+    public void Enqueue(IReadOnlyList<Track> tracks)
+    {
+        if (tracks.Count == 0) return;
+        bool start = Pl.Count == 0;
+        Pl.Add(tracks.Select(t => t.ToPlaylistItem()).ToList());
+        if (start) PlayIndex(0); else Main.Invalidate();
+    }
+
+    public void PlayNext(IReadOnlyList<Track> tracks)
+    {
+        if (tracks.Count == 0) return;
+        if (Pl.Count == 0) { Enqueue(tracks); return; }
+        Pl.Add(tracks.Select(t => t.ToPlaylistItem()).ToList(), Pl.Current + 1);
+        Main.Invalidate();
+    }
+
+    public void RemoveFromQueue(IEnumerable<int> rows)
+    {
+        var set = rows.Where(i => i >= 0 && i < Pl.Count).OrderByDescending(i => i).ToList();
+        if (set.Count == 0) return;
+        foreach (var i in set)
+        {
+            if (Pl.Items[i] == Pl.CurrentItem) { Engine.Close(); Pl.CurrentItem = null; }
+            Pl.Items.RemoveAt(i);
+        }
+        Pl.RaiseChanged();
+        Main.TrackChanged();
+    }
+
+    public void ClearQueue()
+    {
+        Engine.Close();
+        Pl.Clear();
+        Main.TrackChanged();
+    }
+
+    public void SaveQueueDialog()
+    {
+        using var d = new SaveFileDialog { Title = "Save playlist", Filter = "Playlist (UTF-8)|*.m3u8|Playlist|*.m3u", DefaultExt = "m3u8" };
+        if (d.ShowDialog(LibWin) != DialogResult.OK) return;
+        try { M3u.Save(d.FileName, Pl.Items); }
+        catch (Exception ex) { MessageBox.Show(LibWin, ex.Message, "Rinamp", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+    }
+
+    public void AddLibraryFolderDialog()
+    {
+        using var d = new FolderBrowserDialog { Description = "Add a music folder to the library", UseDescriptionForTitle = true };
+        if (d.ShowDialog(LibWin.Visible ? LibWin : Main) == DialogResult.OK) AddLibraryFolder(d.SelectedPath);
+    }
+
+    public void AddLibraryFolder(string path)
+    {
+        path = Path.GetFullPath(path).TrimEnd('\\', '/');
+        if (path.Length == 2 && path[1] == ':') path += "\\";
+        var norm = path.TrimEnd('\\');
+        // already covered by a folder in the list
+        if (S.LibraryFolders.Any(r => LibraryViews.IsUnder(norm, r.TrimEnd('\\')))) { LibWin.ShowView(new ViewKey(ViewKind.Folder, norm)); return; }
+        // the new folder holds folders already in the list: it replaces them
+        S.LibraryFolders.RemoveAll(r => LibraryViews.IsUnder(r.TrimEnd('\\'), norm));
+        S.LibraryFolders.Add(path);
+        S.Save();
+        LibWin.FolderAdded(norm);
+        RescanLibrary();
+    }
+
+    public void RemoveLibraryFolder(string root)
+    {
+        S.LibraryFolders.RemoveAll(r => string.Equals(r.TrimEnd('\\', '/'), root.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase));
+        S.Save();
+        LibWin.InvalidateTree();
+        RescanLibrary();
+    }
+
+    public async void RescanLibrary(bool force = false)
+    {
+        if (Library.Scanning) { Library.CancelScan(); while (Library.Scanning) await Task.Delay(50); }
+        try { await Library.ScanAsync(S.LibraryFolders.ToList(), force); }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { ShowError($"Library scan failed: {ex.Message}"); }
+        LibWin.Invalidate();
+        // a scan leaves tag-reader garbage behind: give it back once, not on every allocation
+        System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+        GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
     }
 
     // ---------------------------------------------------------------- keys and menus
@@ -466,7 +593,8 @@ public sealed class App : IDisposable
             case Keys.S when !e.Control && !e.Alt: ToggleShuffle(); return true;
             case Keys.R when !e.Control && !e.Alt: ToggleRepeat(); return true;
             case Keys.G when e.Alt: ToggleEq(); return true;
-            case Keys.E when e.Alt: TogglePl(); return true;
+            case Keys.E when e.Alt: ToggleLibrary(); return true;
+            case Keys.L when e.Control: ToggleLibrary(); return true;
             case Keys.D when e.Control: SetScale(Scale == 1 ? 2 : 1); return true;
             case Keys.T when e.Control: SetTopMost(!S.OnTop); return true;
         }
@@ -525,7 +653,7 @@ public sealed class App : IDisposable
         m.Items.Add(Item("Always on top", () => SetTopMost(!S.OnTop), S.OnTop, "Ctrl+T"));
         m.Items.Add(new ToolStripSeparator());
         m.Items.Add(Item("Equalizer", ToggleEq, EqWin.Visible, "Alt+G"));
-        m.Items.Add(Item("Playlist editor", TogglePl, PlWin.Visible, "Alt+E"));
+        m.Items.Add(Item("Library", ToggleLibrary, LibWin.Visible, "Alt+E"));
         m.Items.Add(new ToolStripSeparator());
         m.Items.Add(Item("About Rinamp", ShowAbout));
         m.Items.Add(Item("Exit", () => Main.Close()));
@@ -549,15 +677,17 @@ public sealed class App : IDisposable
         {
             S.MainX = Main.Left; S.MainY = Main.Top;
             S.EqX = EqWin.Left; S.EqY = EqWin.Top;
-            S.PlX = PlWin.Left; S.PlY = PlWin.Top;
+            S.LibX = LibWin.Left; S.LibY = LibWin.Top;
         }
         S.EqVisible = EqWin.Visible;
-        S.PlVisible = PlWin.Visible;
-        S.PlW = PlWin.LW; S.PlH = PlWin.LH;
+        S.LibVisible = LibWin.Visible;
+        S.LibW = LibWin.LW; S.LibH = LibWin.LH;
         S.Current = Pl.Current;
         S.VisMode = Main.VisMode;
         S.Save();
         try { M3u.Save(AppPaths.PlaylistFile, Pl.Items); } catch { }
+        Library.CancelScan();
+        Library.SaveIfDirty();
     }
 
     /// <summary>Debug: draws every window to PNG files in <paramref name="dir"/>.</summary>
@@ -576,7 +706,9 @@ public sealed class App : IDisposable
         void Save(SkinForm f, string name) { using var b = f.Snapshot(); b.Save(Path.Combine(dir, name), System.Drawing.Imaging.ImageFormat.Png); }
         Save(Main, "main.png");
         Save(EqWin, "eq.png");
-        Save(PlWin, "playlist.png");
+        Save(LibWin, "library.png");
+        LibWin.ShowView(new ViewKey(ViewKind.Albums));
+        Save(LibWin, "library-albums.png");
     }
 
     public void Dispose()
