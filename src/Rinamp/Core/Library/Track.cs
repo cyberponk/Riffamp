@@ -44,6 +44,7 @@ public sealed class Track
     /// <summary>A song that isn't in the library (a playlist entry, a stream), from what the playlist knows.</summary>
     public static Track FromItem(PlaylistItem it)
     {
+        if (YouTube.YtMusic.Find(it.Path) is { } yt) return yt;   // what a YouTube Music search told about it
         var d = it.Display;
         int dash = d.IndexOf(" - ", StringComparison.Ordinal);
         return new Track

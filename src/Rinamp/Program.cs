@@ -38,6 +38,13 @@ static class Program
             return 0;
         }
 
+        // Debug helper: YouTube Music search, audio address and reading it (Rinamp --yt <log> <words>)
+        if (args.Length >= 3 && args[0] == "--yt")
+        {
+            YtTest(args[1], string.Join(' ', args[2..]));
+            return 0;
+        }
+
         using var mutex = new Mutex(true, "Rinamp.SingleInstance.v1" + Core.AppPaths.InstanceTag, out bool first);
         if (args.Any(SingleInstance.IsExit))
         {
@@ -57,6 +64,45 @@ static class Program
             Application.Run(app.Main);
         }
         return 0;
+    }
+
+    static void YtTest(string logFile, string words)
+    {
+        using var log = new StreamWriter(logFile) { AutoFlush = true };
+        try
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var list = Core.YouTube.YtMusic.SearchSongs(words, default).GetAwaiter().GetResult();
+            log.WriteLine($"search: {list.Count} songs in {sw.ElapsedMilliseconds} ms");
+            foreach (var t in list.Take(5)) log.WriteLine($"  {t.Path} | {t.Title} | {t.Artist} | {t.Album} | {t.DurationMs / 1000}s | {Core.YouTube.YtMusic.CoverUrl(Core.YouTube.YtMusic.IdOf(t.Path)!)}");
+            if (list.Count == 0) return;
+            var id = Core.YouTube.YtMusic.IdOf(list[0].Path)!;
+            sw.Restart();
+            var url = Core.YouTube.YtMusic.AudioUrl(id, default).GetAwaiter().GetResult();
+            log.WriteLine($"audio url in {sw.ElapsedMilliseconds} ms: {url[..Math.Min(80, url.Length)]}...");
+            sw.Restart();
+            var file = Core.YouTube.YtMusic.AudioFile(id, default).GetAwaiter().GetResult();
+            log.WriteLine($"file {file} {new FileInfo(file).Length} bytes in {sw.ElapsedMilliseconds} ms");
+            using (var r = new NAudio.Wave.MediaFoundationReader(file))
+            {
+                var buf = new byte[r.WaveFormat.AverageBytesPerSecond];
+                int n = r.Read(buf, 0, buf.Length);
+                r.CurrentTime = TimeSpan.FromSeconds(120);
+                int n2 = r.Read(buf, 0, buf.Length);
+                log.WriteLine($"plays: {r.WaveFormat} {r.TotalTime} read {n}, after seek {n2}");
+            }
+            var other = Environment.GetEnvironmentVariable("RINAMP_YT_OTHER");
+            if (other != null)
+                using (var r = new NAudio.Wave.MediaFoundationReader(other))
+                {
+                    var buf = new byte[r.WaveFormat.AverageBytesPerSecond];
+                    log.WriteLine($"other file reads {r.Read(buf, 0, buf.Length)}");
+                }
+            sw.Restart();
+            Core.YouTube.YtMusic.AudioFile(id, default).GetAwaiter().GetResult();
+            log.WriteLine($"second time {sw.ElapsedMilliseconds} ms");
+        }
+        catch (Exception ex) { log.WriteLine("FAILED: " + ex); }
     }
 
     static void SelfTest(string logFile, string song)

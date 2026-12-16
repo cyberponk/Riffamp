@@ -116,8 +116,7 @@ public sealed class App : IDisposable
             if (args.Length > 0) OpenArgs(args);
             else if (S.ResumeOnStart && Pl.Current >= 0)
             {
-                PlayIndex(Pl.Current, countPlay: false);
-                if (S.ResumeSeconds > 1) Engine.Seek(TimeSpan.FromSeconds(S.ResumeSeconds));
+                PlayIndex(Pl.Current, countPlay: false, startAt: S.ResumeSeconds > 1 ? TimeSpan.FromSeconds(S.ResumeSeconds) : null);
             }
             if (S.LibScanOnStart && S.LibraryFolders.Count > 0) RescanLibrary();
         };
@@ -168,7 +167,8 @@ public sealed class App : IDisposable
             try
             {
                 var d = Engine.Duration.TotalSeconds;
-                if (d > 1 && !it.IsUrl) return (int)(new FileInfo(it.Path).Length * 8 / 1000 / d);
+                var file = Core.YouTube.YtMusic.IdOf(it.Path) is { } yt ? Core.YouTube.YtMusic.CachedFile(yt) : it.IsUrl ? null : it.Path;
+                if (d > 1 && file != null && File.Exists(file)) return (int)(new FileInfo(file).Length * 8 / 1000 / d);
             }
             catch { }
             return 0;
@@ -189,10 +189,25 @@ public sealed class App : IDisposable
         }
     }
 
-    void ShowError(string text)
+    /// <summary>Notes a problem in errors.log in Rinamp's data folder (kept under 256 KB).</summary>
+    public static void LogError(string text)
+    {
+        try
+        {
+            var f = Path.Combine(AppPaths.DataDir, "errors.log");
+            if (File.Exists(f) && new FileInfo(f).Length > 256 * 1024) File.Delete(f);
+            File.AppendAllText(f, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {text}{Environment.NewLine}");
+        }
+        catch { }
+    }
+
+    void ShowError(string text) => ShowNote(text, 4000);
+
+    /// <summary>A message in the main window's song title for a while.</summary>
+    void ShowNote(string text, int ms)
     {
         _error = text;
-        _errorUntil = Environment.TickCount64 + 4000;
+        _errorUntil = Environment.TickCount64 + ms;
         Main.TrackChanged();
     }
 
@@ -217,7 +232,13 @@ public sealed class App : IDisposable
 
     // ---------------------------------------------------------------- playback
 
-    public void PlayIndex(int i, bool countPlay = true)
+    int _playSeq;
+
+    /// <summary>
+    /// Plays song <paramref name="i"/> of the playlist, from <paramref name="startAt"/> if given. A YouTube
+    /// Music song is fetched first (into Rinamp's cache, under a second), so it starts a moment later.
+    /// </summary>
+    public void PlayIndex(int i, bool countPlay = true, TimeSpan? startAt = null)
     {
         if (i < 0 || i >= Pl.Count) return;
         var it = Pl.Items[i];
@@ -227,29 +248,75 @@ public sealed class App : IDisposable
         if (!it.TagsLoaded) TagReader.Fill(it);
         _rg = it.IsUrl || S.ReplayGainMode == 0 ? ReplayGain.None : ReplayGain.Read(it.Path);
         Engine.Gain = GainFactor();
-        try
-        {
-            Engine.Open(it.Path);
-            Engine.Play();
-            _failStreak = 0;
-            _error = null;
-        }
-        catch (Exception ex)
+        int seq = ++_playSeq;
+        if (Core.YouTube.YtMusic.IdOf(it.Path) is { } ytId)
         {
             Engine.Close();
-            ShowError($"Can't play {Path.GetFileName(it.Path)}: {ex.Message}");
-            if (++_failStreak < Math.Min(Pl.Count, 20))
+            ShowNote("Loading from YouTube Music...", 15000);
+            if (Core.YouTube.YtMusic.Find(it.Path) == null) DescribeYt(it, ytId);
+            Core.YouTube.YtMusic.AudioFile(ytId, CancellationToken.None).ContinueWith(t =>
             {
-                int next = Pl.NextIndex(S.Shuffle, S.Repeat);
-                if (next >= 0) Main.BeginInvoke(() => PlayIndex(next));
-            }
-            else _failStreak = 0;
+                if (Main.IsDisposed) return;
+                Main.BeginInvoke(() =>
+                {
+                    if (seq != _playSeq) return;                  // another song was asked for meanwhile
+                    if (t.IsFaulted) PlayFailed(it, t.Exception!.GetBaseException());
+                    else StartPlaying(it, t.Result, startAt, i);
+                });
+            }, TaskScheduler.Default);
         }
+        else StartPlaying(it, it.Path, startAt, i);
         if (countPlay) Library.MarkPlayed(it.Path);
         UpdateTrayText();
         Main.TrackChanged();
         LibWin.Invalidate();
         KickTimer();
+    }
+
+    void StartPlaying(PlaylistItem it, string file, TimeSpan? startAt, int index)
+    {
+        try
+        {
+            Engine.Open(file);
+            if (startAt is { } at && at > TimeSpan.Zero) Engine.Seek(at);
+            Engine.Play();
+            _failStreak = 0;
+            _error = null;
+            Main.TrackChanged();
+        }
+        catch (Exception ex) { PlayFailed(it, ex); return; }
+        // the next YouTube Music song is fetched while this one plays, so it starts right away
+        if (!S.Shuffle && index + 1 < Pl.Count && Core.YouTube.YtMusic.IdOf(Pl.Items[index + 1].Path) is { } nextId)
+            _ = Core.YouTube.YtMusic.AudioFile(nextId, CancellationToken.None).ContinueWith(_ => { }, TaskScheduler.Default);
+    }
+
+    /// <summary>A YouTube song known only by its address: its title, artist and length, asked from YouTube.</summary>
+    void DescribeYt(PlaylistItem it, string id) =>
+        Core.YouTube.YtMusic.Describe(id, CancellationToken.None).ContinueWith(t =>
+        {
+            if (t.IsFaulted || t.Result is not { } tr || Main.IsDisposed) return;
+            Main.BeginInvoke(() =>
+            {
+                var fresh = tr.ToPlaylistItem();
+                if (string.IsNullOrWhiteSpace(it.Title) || it.Title == it.Path) it.Title = fresh.Title;
+                it.Duration ??= fresh.Duration;
+                Main.TrackChanged();
+                LibWin.Invalidate();
+                if (it == Pl.CurrentItem) NpWin.Reload();
+            });
+        }, TaskScheduler.Default);
+
+    void PlayFailed(PlaylistItem it, Exception ex)
+    {
+        Engine.Close();
+        LogError($"can't play {it.Path}: {ex}");
+        ShowError($"Can't play {(it.IsUrl ? it.Display : Path.GetFileName(it.Path))}: {ex.Message}");
+        if (++_failStreak < Math.Min(Pl.Count, 20))
+        {
+            int next = Pl.NextIndex(S.Shuffle, S.Repeat);
+            if (next >= 0) Main.BeginInvoke(() => PlayIndex(next));
+        }
+        else _failStreak = 0;
     }
 
     float GainFactor() => _rg.Factor(S.ReplayGainMode, S.ReplayGainDefaultDb, S.ReplayGainPreampDb, S.ReplayGainNoClip);
@@ -1226,6 +1293,12 @@ public sealed class App : IDisposable
         Save(Main, "main.png");
         Save(EqWin, "eq.png");
         Save(LibWin, "library.png");
+        if (Environment.GetEnvironmentVariable("RINAMP_RENDER_YT") is { Length: > 0 } ytq)
+        {
+            var found = Task.Run(() => Core.YouTube.YtMusic.SearchSongs(ytq, CancellationToken.None)).Result;
+            LibWin.ShowYtResults(ytq, found);
+            Save(LibWin, "library-yt.png");
+        }
         LibWin.ShowView(new ViewKey(ViewKind.Albums));
         Save(LibWin, "library-albums.png");
         LibWin.SetLogicalSize(640, 500);

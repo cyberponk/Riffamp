@@ -78,6 +78,9 @@ public sealed class NowPlayingWindow : SkinForm
         _timer.Interval = _lyrics is { Synced: true } && App.Engine.State == PlayState.Playing ? 50 : 250;
     }
 
+    /// <summary>Looks again for the playing song's cover and lyrics (after its title became known).</summary>
+    public void Reload() => LoadSong(App.Pl.CurrentItem);
+
     void LoadSong(PlaylistItem? item)
     {
         _cts?.Cancel();
@@ -86,7 +89,7 @@ public sealed class NowPlayingWindow : SkinForm
         _key = item?.Path;
         _cover?.Dispose(); _cover = null;
         _lyrics = null; _cur = -1; _scroll = _scrollTarget = 0;
-        _track = item == null ? null : App.Library.Find(item.Path) ?? Track.FromItem(item);
+        _track = item == null ? null : App.Library.Find(item.Path) ?? Core.YouTube.YtMusic.Find(item.Path) ?? Track.FromItem(item);
         _lyricsMsg = item == null ? "Play a song and its lyrics show up here." : "Looking for lyrics...";
         Invalidate();
         if (item == null) return;
@@ -105,7 +108,7 @@ public sealed class NowPlayingWindow : SkinForm
     {
         var item = App.Pl.CurrentItem;
         _key = item?.Path;
-        _track = item == null ? null : App.Library.Find(item.Path) ?? Track.FromItem(item);
+        _track = item == null ? null : App.Library.Find(item.Path) ?? Core.YouTube.YtMusic.Find(item.Path) ?? Track.FromItem(item);
         if (item == null || _track == null) return;
         _cover = CoverArt.Load(item.Path);
         try

@@ -26,10 +26,15 @@ Works now:
   snapping, one instance, output device, buffer, fade-out, manual advance, resume on start, ReplayGain,
   seek/volume steps, title format, title scrolling, visualizer styles, library folders, Explorer
   integration ("Play / Enqueue in Rinamp"), media keys and Winamp's global hotkeys, skins
+- YouTube Music without a browser: "Search YouTube Music" in the library finds songs (with album, artist,
+  length and album cover); play, enqueue or add them to My playlists like local songs; YouTube /
+  YouTube Music links open too (Ctrl+L or on the command line). Each song's audio is fetched in under
+  a second into a 500 MB cache (`Cache\YouTube`), and the next one is fetched while one plays; lyrics
+  come from LRCLIB as for local songs
 - Local files: MP3, M4A/AAC, FLAC, OGG Vorbis, WAV, WMA, AIFF; internet streams (Ctrl+L)
 - 10-band equalizer with preamp and presets; volume and balance; spectrum analyzer and oscilloscope
 
-Next: YouTube Music and its video window · Radio, Plex, Navidrome, SoundCloud.
+Next: YouTube Music's video window, sign-in (liked songs, playlists) and Discover · Radio, Plex, Navidrome, SoundCloud.
 
 ## Keys
 

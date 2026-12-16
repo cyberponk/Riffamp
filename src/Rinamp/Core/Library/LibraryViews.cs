@@ -5,7 +5,7 @@ namespace Rinamp.Core.Library;
 public enum ViewKind
 {
     AllSongs, Albums, Artists, Genres, Years, RecentlyAdded, MostPlayed, RecentlyPlayed, Favorites,
-    Folder, Album, Artist, Genre, Year, Search, Queue, Playlist,
+    Folder, Album, Artist, Genre, Year, Search, Queue, Playlist, YtSearch,
 }
 
 /// <summary>What the library window shows. Arg: the folder, album id, artist, genre, year, search text or playlist name.</summary>
@@ -274,6 +274,8 @@ public static class LibraryViews
                 return Songs(key, "Now playing", list.ToList(), SortBy.Default, false, null, ai);
             case ViewKind.Playlist:
                 return Songs(key, key.Arg, list.ToList(), sort, desc, null, ai);
+            case ViewKind.YtSearch:
+                return Songs(key, key.Arg.Length > 0 ? $"YouTube Music: {key.Arg}" : "Search YouTube Music", list.ToList(), sort, desc, null, ai);
             case ViewKind.Folder:
             {
                 var root = key.Arg.TrimEnd('\\', '/');

@@ -11,6 +11,8 @@ public static class CoverArt
     /// <summary>The cover, at most <paramref name="max"/> pixels on its long side (kept small in memory).</summary>
     public static Bitmap? Load(string path, int max = 640)
     {
+        if (YouTube.YtMusic.IdOf(path) is { } ytId)
+            return YouTube.YtMusic.CoverBytes(ytId) is { } yb ? Decode(yb, max) : null;
         if (SingleInstance.IsUrl(path)) return null;
         try
         {
