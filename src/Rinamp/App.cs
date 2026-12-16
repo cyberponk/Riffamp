@@ -21,6 +21,7 @@ public sealed class App : IDisposable
     public EqWindow EqWin { get; }
     public LibraryWindow LibWin { get; }
     public NowPlayingWindow NpWin { get; }
+    public VideoWindow VideoWin { get; }
     public MusicLibrary Library { get; }
     public int Scale { get; private set; }
 
@@ -85,14 +86,17 @@ public sealed class App : IDisposable
         EqWin = new EqWindow(this);
         LibWin = new LibraryWindow(this);
         NpWin = new NowPlayingWindow(this);
+        VideoWin = new VideoWindow(this);
         Windows.SnapDistance = S.SnapWindows ? S.SnapDistance : 0;
         Windows.Register(Main, isMain: true);
         Windows.Register(EqWin);
         Windows.Register(LibWin);
         Windows.Register(NpWin);
+        Windows.Register(VideoWin);
         EqWin.Owner = Main;
         LibWin.Owner = Main;
         NpWin.Owner = Main;
+        VideoWin.Owner = Main;
         if (S.MainZoom > 0) Main.SetZoom(S.MainZoom);
         if (S.EqZoom > 0) EqWin.SetZoom(S.EqZoom);
         PlaceWindows();
@@ -110,6 +114,7 @@ public sealed class App : IDisposable
             if (S.EqVisible) EqWin.Show();
             if (S.LibVisible) LibWin.Show();
             if (S.NpVisible) NpWin.Show();
+            if (S.VideoVisible) { PlaceVideo(); VideoWin.Show(); }
             ApplySettings();
             Main.Activate();
             Main.TrackChanged();
@@ -518,6 +523,30 @@ public sealed class App : IDisposable
             NpWin.Show();
         }
         S.NpVisible = NpWin.Visible;
+        SaveLayout();
+    }
+
+    /// <summary>The video window: its saved place, else above the Now Playing window or beside the main one.</summary>
+    void PlaceVideo()
+    {
+        var at = new Point(S.VideoX, S.VideoY);
+        if (S.VideoX != int.MinValue && OnScreen(at)) { VideoWin.Location = at; return; }
+        var wa = Screen.FromControl(Main).WorkingArea;
+        int x = Main.Right, y = Main.Top;
+        if (x + VideoWin.Width > wa.Right) x = Math.Max(wa.Left, Main.Left - VideoWin.Width);
+        VideoWin.Location = new Point(x, Math.Clamp(y, wa.Top, Math.Max(wa.Top, wa.Bottom - VideoWin.Height)));
+    }
+
+    public void ToggleVideo()
+    {
+        if (VideoWin.Visible) VideoWin.Hide();
+        else
+        {
+            PlaceVideo();
+            VideoWin.Show();
+            if (Core.YouTube.YtMusic.IdOf(Pl.CurrentItem?.Path) == null) ShowNote("THE VIDEO SHOWS FOR YOUTUBE MUSIC SONGS", 3000);
+        }
+        S.VideoVisible = VideoWin.Visible;
         SaveLayout();
     }
 
@@ -1079,6 +1108,7 @@ public sealed class App : IDisposable
             case Keys.G when e.Alt: ToggleEq(); return true;
             case Keys.E when e.Alt: ToggleLibrary(); return true;
             case Keys.N when e.Alt: ToggleNowPlaying(); return true;
+            case Keys.V when e.Alt: ToggleVideo(); return true;
             case Keys.P when ctrl: ShowPreferences(); return true;
             case Keys.T when ctrl: ToggleTimeDisplay(); return true;
             case Keys.A when ctrl: SetTopMost(!S.OnTop); return true;
@@ -1178,6 +1208,7 @@ public sealed class App : IDisposable
         m.Items.Add(Item("Library", ToggleLibrary, LibWin.Visible, "Alt+E"));
         m.Items.Add(Item("Equalizer", ToggleEq, EqWin.Visible, "Alt+G"));
         m.Items.Add(Item("Now Playing", ToggleNowPlaying, NpWin.Visible, "Alt+N"));
+        m.Items.Add(Item("Video", ToggleVideo, VideoWin.Visible, "Alt+V"));
         m.Items.Add(new ToolStripSeparator());
 
         var size = Sub("Size",
@@ -1246,7 +1277,10 @@ public sealed class App : IDisposable
             S.EqX = EqWin.Left; S.EqY = EqWin.Top;
             S.LibX = LibWin.Left; S.LibY = LibWin.Top;
             if (NpWin.Visible) { S.NpX = NpWin.Left; S.NpY = NpWin.Top; }
+            if (VideoWin.Visible) { S.VideoX = VideoWin.Left; S.VideoY = VideoWin.Top; }
         }
+        S.VideoVisible = VideoWin.Visible;
+        S.VideoW = VideoWin.LW; S.VideoH = VideoWin.LH;
         S.NpVisible = NpWin.Visible;
         S.NpW = NpWin.LW; S.NpH = NpWin.LH;
         S.EqVisible = EqWin.Visible;

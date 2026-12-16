@@ -55,6 +55,12 @@ public sealed class Settings
     public int NpH { get; set; } = 480;
     public bool NpCover { get; set; } = true;
     public bool NpLyrics { get; set; } = true;
+    public bool NpVideo { get; set; }
+    public bool VideoVisible { get; set; }
+    public int VideoX { get; set; } = int.MinValue;
+    public int VideoY { get; set; } = int.MinValue;
+    public int VideoW { get; set; } = 480;
+    public int VideoH { get; set; } = 300;
     public int LyricsOffsetMs { get; set; }                         // + shows the lyrics later
     public int PrefsX { get; set; } = int.MinValue;
     public int PrefsY { get; set; } = int.MinValue;

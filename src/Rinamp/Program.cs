@@ -78,8 +78,15 @@ static class Program
             if (list.Count == 0) return;
             var id = Core.YouTube.YtMusic.IdOf(list[0].Path)!;
             sw.Restart();
-            var url = Core.YouTube.YtMusic.AudioUrl(id, default).GetAwaiter().GetResult();
-            log.WriteLine($"audio url in {sw.ElapsedMilliseconds} ms: {url[..Math.Min(80, url.Length)]}...");
+            var vurl = Core.YouTube.YtMusic.VideoUrl(id, false, default).GetAwaiter().GetResult();
+            log.WriteLine($"video url in {sw.ElapsedMilliseconds} ms ({Core.YouTube.YtMusic.SkippedStreams} refused streams left out): {vurl[..Math.Min(80, vurl.Length)]}...");
+            using (var hc = new HttpClient())
+            {
+                var req = new HttpRequestMessage(HttpMethod.Get, vurl);
+                req.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, 65535);
+                var resp = hc.Send(req);
+                log.WriteLine($"video stream answers {(int)resp.StatusCode} {resp.Content.Headers.ContentType}");
+            }
             sw.Restart();
             var file = Core.YouTube.YtMusic.AudioFile(id, default).GetAwaiter().GetResult();
             log.WriteLine($"file {file} {new FileInfo(file).Length} bytes in {sw.ElapsedMilliseconds} ms");

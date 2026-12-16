@@ -31,10 +31,14 @@ Works now:
   YouTube Music links open too (Ctrl+L or on the command line). Each song's audio is fetched in under
   a second into a 500 MB cache (`Cache\YouTube`), and the next one is fetched while one plays; lyrics
   come from LRCLIB as for local songs
+- Videos of YouTube songs: the Video window (Alt+V; double-click for full screen) or the Now Playing
+  window's Video tab. Rinamp plays the sound and keeps the silent video in step with it, in Windows' Edge
+  WebView2 engine (no YouTube player, no ads). The engine runs only while a video shows (about 130 MB
+  then) and closes with it
 - Local files: MP3, M4A/AAC, FLAC, OGG Vorbis, WAV, WMA, AIFF; internet streams (Ctrl+L)
 - 10-band equalizer with preamp and presets; volume and balance; spectrum analyzer and oscilloscope
 
-Next: YouTube Music's video window, sign-in (liked songs, playlists) and Discover · Radio, Plex, Navidrome, SoundCloud.
+Next: YouTube Music sign-in (liked songs, playlists) and Discover · Radio, Plex, Navidrome, SoundCloud.
 
 ## Keys
 
@@ -46,7 +50,7 @@ Next: YouTube Music's video window, sign-in (liked songs, playlists) and Discove
 | Ctrl+Z / Ctrl+B | start / end of the list | Num 1 / Num 3 | 10 songs back / forward |
 | S / R | shuffle / repeat | Alt+G / Alt+E | equalizer / library |
 | Ctrl+P | preferences | Ctrl+T | time elapsed / remaining |
-| Alt+N | Now Playing (cover, lyrics) | | |
+| Alt+N | Now Playing (cover, lyrics, video) | Alt+V | Video window |
 | Ctrl+A | always on top | Ctrl+E / Ctrl+D | EasyMove / double size |
 
 In the library's list: ↑ ↓ PgUp PgDn Home End move (Shift extends), Ctrl+A selects all, Enter plays,

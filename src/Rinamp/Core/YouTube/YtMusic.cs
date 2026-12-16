@@ -27,15 +27,47 @@ public static class YtMusic
     static readonly YoutubeClient Yt = new(Http);
     static readonly ConcurrentDictionary<string, Track> Known = new();
     static readonly ConcurrentDictionary<string, string> Thumbs = new();
-    static readonly ConcurrentDictionary<string, (string url, DateTime until)> Streams = new();
 
     static HttpClient MakeClient()
     {
-        var h = new HttpClient(new SocketsHttpHandler { AutomaticDecompression = System.Net.DecompressionMethods.All, PooledConnectionLifetime = TimeSpan.FromMinutes(5) })
+        var h = new HttpClient(new SkipRefusedStreams(new SocketsHttpHandler { AutomaticDecompression = System.Net.DecompressionMethods.All, PooledConnectionLifetime = TimeSpan.FromMinutes(5) }))
         { Timeout = TimeSpan.FromSeconds(20) };
         h.DefaultRequestHeaders.UserAgent.ParseAdd(Ua);
         return h;
     }
+
+    /// <summary>
+    /// YoutubeExplode checks each stream (its size, then its last 2 bytes) before it lists them, and one
+    /// refused stream fails the whole list: a refused check is answered "not found", which leaves only
+    /// that stream out. Real downloads are not touched.
+    /// </summary>
+    sealed class SkipRefusedStreams(HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        public static int Skipped;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
+        {
+            var r = await base.SendAsync(req, ct);
+            if (r.StatusCode == System.Net.HttpStatusCode.Forbidden && req.RequestUri is { } u &&
+                u.Host.EndsWith(".googlevideo.com", StringComparison.OrdinalIgnoreCase) && IsCheck(req.Method, u.Query))
+            {
+                r.Dispose();
+                Interlocked.Increment(ref Skipped);
+                return new HttpResponseMessage(System.Net.HttpStatusCode.NotFound) { RequestMessage = req, Content = new ByteArrayContent([]) };
+            }
+            return r;
+        }
+
+        static bool IsCheck(HttpMethod m, string query)
+        {
+            if (m == HttpMethod.Head) return true;
+            var rg = Regex.Match(query, @"[?&]range=(\d+)-(\d+)");
+            return m == HttpMethod.Get && rg.Success && long.Parse(rg.Groups[2].Value) - long.Parse(rg.Groups[1].Value) < 4;
+        }
+    }
+
+    /// <summary>Streams left out because YouTube refused them (for the debug log).</summary>
+    public static int SkippedStreams => SkipRefusedStreams.Skipped;
 
     public static string UrlOf(string videoId) => "https://music.youtube.com/watch?v=" + videoId;
 
@@ -212,19 +244,51 @@ public static class YtMusic
 
     // ---------------------------------------------------------------- playing
 
+    static readonly ConcurrentDictionary<string, (Task<StreamManifest> task, DateTime until)> Manifests = new();
+
     /// <summary>
-    /// An address the song's audio can be read from (AAC in MP4, which Windows plays), valid for a few
-    /// hours; kept until then.
+    /// The song's list of streams, asked once and shared by the sound and the video views (YouTube
+    /// refuses some requests when several come at once); asked again after a few hours or when an
+    /// address was refused.
     /// </summary>
-    public static async Task<string> AudioUrl(string videoId, CancellationToken ct)
+    static Task<StreamManifest> Manifest(string videoId, bool fresh)
     {
-        if (Streams.TryGetValue(videoId, out var s) && s.until > DateTime.UtcNow) return s.url;
-        var manifest = await Yt.Videos.Streams.GetManifestAsync(videoId, ct);
-        var audio = manifest.GetAudioOnlyStreams().ToList();
-        var pick = audio.Where(a => a.Container == Container.Mp4).OrderByDescending(a => a.Bitrate.BitsPerSecond).FirstOrDefault()
-            ?? throw new InvalidOperationException("YouTube gave no audio this player can play for this song");
-        Streams[videoId] = (pick.Url, DateTime.UtcNow.AddHours(4));
-        return pick.Url;
+        lock (Manifests)
+        {
+            if (!fresh && Manifests.TryGetValue(videoId, out var m) && m.until > DateTime.UtcNow && !m.task.IsFaulted) return m.task;
+            var task = FetchManifest(videoId);
+            Manifests[videoId] = (task, DateTime.UtcNow.AddHours(4));
+            return task;
+        }
+    }
+
+    static async Task<StreamManifest> FetchManifest(string videoId)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try { return await Yt.Videos.Streams.GetManifestAsync(videoId); }
+            catch (Exception ex) when (attempt < 4 && ex is HttpRequestException or YoutubeExplode.Exceptions.YoutubeExplodeException
+                                       && ex is not YoutubeExplode.Exceptions.VideoUnavailableException)
+            {
+                // YouTube now and then refuses a request or sends a page YoutubeExplode can't read: ask again
+                await Task.Delay(400 * attempt);
+            }
+        }
+    }
+
+    /// <summary>
+    /// An address of the song's picture without sound (H.264 in MP4, at most 720p), for the video
+    /// views: Rinamp plays the sound itself and keeps the picture in step. Valid for a few hours.
+    /// </summary>
+    public static async Task<string> VideoUrl(string videoId, bool fresh, CancellationToken ct)
+    {
+        var manifest = await Manifest(videoId, fresh).WaitAsync(ct);
+        var only = manifest.GetVideoOnlyStreams().Where(s => s.Container == Container.Mp4 && s.VideoCodec.StartsWith("avc1"))
+            .OrderBy(s => s.VideoQuality.MaxHeight > 720 ? 1 : 0).ThenByDescending(s => s.VideoQuality.MaxHeight).ThenByDescending(s => s.Bitrate.BitsPerSecond);
+        string url = only.FirstOrDefault()?.Url
+            ?? manifest.GetMuxedStreams().OrderByDescending(s => s.VideoQuality.MaxHeight).FirstOrDefault()?.Url
+            ?? throw new InvalidOperationException("YouTube has no video for this song");
+        return url;
     }
 
     public static string CacheDir => Path.Combine(AppPaths.DataDir, "Cache", "YouTube");
@@ -258,8 +322,7 @@ public static class YtMusic
         {
             try
             {
-                Streams.TryRemove(videoId, out _);
-                var manifest = await Yt.Videos.Streams.GetManifestAsync(videoId);
+                var manifest = await Manifest(videoId, fresh: attempt > 1);
                 var pick = manifest.GetAudioOnlyStreams().Where(a => a.Container == Container.Mp4).OrderByDescending(a => a.Bitrate.BitsPerSecond).FirstOrDefault()
                     ?? throw new InvalidOperationException("YouTube gave no audio this player can play for this song");
                 using var ms = new MemoryStream((int)Math.Min(pick.Size.Bytes + 1024, 256L << 20));

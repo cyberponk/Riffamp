@@ -2,6 +2,8 @@ using Rinamp.Core;
 using Rinamp.Core.Audio;
 using Rinamp.Core.Library;
 
+using Rinamp.Core.YouTube;
+
 namespace Rinamp.UI;
 
 /// <summary>
@@ -57,6 +59,7 @@ public sealed class NowPlayingWindow : SkinForm
         {
             if (Visible) { _key = null; Tick(); _timer.Start(); }
             else { _timer.Stop(); _cts?.Cancel(); }
+            UpdateVideo();
         };
     }
 
@@ -74,6 +77,7 @@ public sealed class NowPlayingWindow : SkinForm
             if (Math.Abs(_scroll - _scrollTarget) > 0.5) { _scroll += (_scrollTarget - _scroll) * 0.25; Invalidate(_lyr); }
         }
         if (_flash != null && DateTime.UtcNow > _flashUntil) { _flash = null; Invalidate(); }
+        UpdateVideo();
         // quick while lyrics move, slow otherwise (only to notice the next song)
         _timer.Interval = _lyrics is { Synced: true } && App.Engine.State == PlayState.Playing ? 50 : 250;
     }
@@ -192,6 +196,25 @@ public sealed class NowPlayingWindow : SkinForm
         _fontScale = S;
     }
 
+    VideoView? _video;
+
+    /// <summary>
+    /// The Video tab: a YouTube song's video where the cover is (the cover for other songs). The video
+    /// engine runs only while it shows.
+    /// </summary>
+    void UpdateVideo()
+    {
+        bool want = App.S.NpVideo && Visible && _art.Height > 0 && YtMusic.IsYouTube(App.Pl.CurrentItem?.Path);
+        if (!want)
+        {
+            if (_video != null) { Controls.Remove(_video); _video.Dispose(); _video = null; }
+            return;
+        }
+        if (_video == null) { _video = new VideoView(App); Controls.Add(_video); }
+        if (_video.Bounds != _art) _video.Bounds = _art;
+        _video.Follow();
+    }
+
     void DoLayout()
     {
         EnsureFonts();
@@ -207,7 +230,7 @@ public sealed class NowPlayingWindow : SkinForm
             bx += (bw + 4) * u;
         }
         y = _tabs.Bottom + pad;
-        bool cover = App.S.NpCover, lyrics = App.S.NpLyrics;
+        bool cover = App.S.NpCover || App.S.NpVideo, lyrics = App.S.NpLyrics;
         int footH = lyrics ? 22 * u : 0, infoH = 40 * u;
         int bottom = c.Bottom - pad - (lyrics ? footH + pad : 0);
         int free = bottom - y;
@@ -228,6 +251,7 @@ public sealed class NowPlayingWindow : SkinForm
             _src = new Rectangle(x + 166 * u, fy, w - 166 * u, footH);
             _foot = new Rectangle(x, fy, w, footH);
         }
+        if (_video != null) UpdateVideo();
     }
 
     protected override void OnResize(EventArgs e)
@@ -262,7 +286,7 @@ public sealed class NowPlayingWindow : SkinForm
         // tabs: LED buttons, and SYNCED / TEXT on the right
         foreach (var (r, id, text) in _buttons)
         {
-            bool? led = id switch { "cover" => App.S.NpCover, "lyrics" => App.S.NpLyrics, "video" => false, _ => null };
+            bool? led = id switch { "cover" => App.S.NpCover, "lyrics" => App.S.NpLyrics, "video" => App.S.NpVideo, _ => null };
             DrawButton(g, r, text, _pressed == id, led);
         }
         string tag = _lyrics == null ? "" : _lyrics.Instrumental ? "INSTR" : _lyrics.Synced ? "SYNCED" : "TEXT";
@@ -472,19 +496,40 @@ public sealed class NowPlayingWindow : SkinForm
         if (!_buttons.Any(b => b.id == id && b.r.Contains(e.Location))) return;
         switch (id)
         {
-            case "cover":
-                App.S.NpCover = !App.S.NpCover;
-                if (!App.S.NpCover && !App.S.NpLyrics) App.S.NpLyrics = true;   // never both off
-                DoLayout(); break;
-            case "lyrics":
-                App.S.NpLyrics = !App.S.NpLyrics;
-                if (!App.S.NpCover && !App.S.NpLyrics) App.S.NpCover = true;
-                DoLayout(); break;
-            case "video": Flash("Videos come with YouTube Music"); break;
+            case "cover": ToggleCover(); break;
+            case "lyrics": ToggleLyrics(); break;
+            case "video": ToggleVideo(); break;
             case "earlier": ShiftLyrics(+100); break;   // lyrics come too early: show them later
             case "later": ShiftLyrics(-100); break;
             case "search": SearchLyrics(); break;
         }
+    }
+
+    // cover and video share the top; something always shows
+    void ToggleCover()
+    {
+        if (App.S.NpVideo) { App.S.NpVideo = false; App.S.NpCover = true; }
+        else App.S.NpCover = !App.S.NpCover;
+        if (!App.S.NpCover && !App.S.NpLyrics) App.S.NpLyrics = true;
+        DoLayout(); UpdateVideo(); Invalidate();
+    }
+
+    void ToggleLyrics()
+    {
+        App.S.NpLyrics = !App.S.NpLyrics;
+        if (!App.S.NpCover && !App.S.NpVideo && !App.S.NpLyrics) App.S.NpCover = true;
+        DoLayout(); UpdateVideo(); Invalidate();
+    }
+
+    void ToggleVideo()
+    {
+        if (App.S.NpVideo) { App.S.NpVideo = false; if (!App.S.NpLyrics) App.S.NpCover = true; }
+        else
+        {
+            App.S.NpVideo = true; App.S.NpCover = false;
+            if (!YtMusic.IsYouTube(App.Pl.CurrentItem?.Path)) Flash("The video shows when a YouTube Music song plays");
+        }
+        DoLayout(); UpdateVideo(); Invalidate();
     }
 
     protected override void OnMouseWheel(MouseEventArgs e)
@@ -501,8 +546,10 @@ public sealed class NowPlayingWindow : SkinForm
     void ShowMenu(Point screen)
     {
         var m = new ContextMenuStrip();
-        m.Items.Add(new ToolStripMenuItem("Cover art", null, (_, _) => { _pressed = null; App.S.NpCover = !App.S.NpCover; if (!App.S.NpCover && !App.S.NpLyrics) App.S.NpLyrics = true; DoLayout(); Invalidate(); }) { Checked = App.S.NpCover });
-        m.Items.Add(new ToolStripMenuItem("Lyrics", null, (_, _) => { App.S.NpLyrics = !App.S.NpLyrics; if (!App.S.NpCover && !App.S.NpLyrics) App.S.NpCover = true; DoLayout(); Invalidate(); }) { Checked = App.S.NpLyrics });
+        m.Items.Add(new ToolStripMenuItem("Cover art", null, (_, _) => ToggleCover()) { Checked = App.S.NpCover });
+        m.Items.Add(new ToolStripMenuItem("Lyrics", null, (_, _) => ToggleLyrics()) { Checked = App.S.NpLyrics });
+        m.Items.Add(new ToolStripMenuItem("Video", null, (_, _) => ToggleVideo()) { Checked = App.S.NpVideo });
+        m.Items.Add(new ToolStripMenuItem("Video window", null, (_, _) => App.ToggleVideo()) { Checked = App.VideoWin.Visible, ShortcutKeyDisplayString = "Alt+V" });
         m.Items.Add(new ToolStripSeparator());
         m.Items.Add("Search lyrics...", null, (_, _) => SearchLyrics());
         m.Items.Add("Reset lyrics timing", null, (_, _) => { App.S.LyricsOffsetMs = 0; Invalidate(); });
