@@ -232,6 +232,7 @@ public sealed class MainWindow : SkinForm
         if (e.Button == MouseButtons.Right)
         {
             if (HitTest(p) == H.Vis) App.ShowVisMenu(this, Cursor.Position);
+            else if (HitTest(p) == H.Shuffle) ShuffleMix.ShowMenu(App, Cursor.Position);   // what goes into a shuffled mix
             else App.ShowMainMenu(this, Cursor.Position);
             return;
         }

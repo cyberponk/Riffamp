@@ -7,6 +7,14 @@ public static class TagReader
     public static void Fill(PlaylistItem item)
     {
         if (item.IsUrl) { item.TagsLoaded = true; return; }
+        if (Audio.Spc.Read(item.Path) is { } spc && Path.GetExtension(item.Path).Equals(".spc", StringComparison.OrdinalIgnoreCase))
+        {
+            if (spc.Title.Length > 0)
+                item.Title = TitleFormat.Apply(new TitleFormat.Fields(spc.Title, spc.Artist, spc.Game, "", 0, "Game", 0, item.Path));
+            item.Duration = TimeSpan.FromMilliseconds(spc.LengthMs + spc.FadeMs);
+            item.TagsLoaded = true;
+            return;
+        }
         try
         {
             using var f = TagLib.File.Create(item.Path, null, TagLib.ReadStyle.Average | TagLib.ReadStyle.PictureLazy);

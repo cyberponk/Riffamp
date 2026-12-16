@@ -117,6 +117,7 @@ public sealed class AudioEngine : IDisposable
     {
         var ext = Path.GetExtension(path).ToLowerInvariant();
         var mf = new MediaFoundationReader.MediaFoundationReaderSettings { RequestFloatOutput = true };
+        if (ext == ".ape") return new ApeReader(path);
         if (ext is ".ogg" or ".oga")
         {
             try { return new VorbisWaveReader(path); }

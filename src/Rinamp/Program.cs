@@ -45,6 +45,33 @@ static class Program
             return 0;
         }
 
+        // Debug helper: decodes each file given (APE, WavPack, Musepack, SPC) and reports (Rinamp --decoders <log> files...)
+        if (args.Length >= 3 && args[0] == "--decoders")
+        {
+            using var log = new StreamWriter(args[1]) { AutoFlush = true };
+            foreach (var f in args[2..])
+            {
+                try
+                {
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    if (f.EndsWith(".mkape")) { DecoderTest.MakeApe(f[..^6] + ".wav", f[..^6] + ".ape"); log.WriteLine($"made {f[..^6]}.ape"); continue; }
+                    var it = new Core.PlaylistItem(f);
+                    Core.TagReader.Fill(it);
+                    log.WriteLine($"{Path.GetFileName(f)}: title '{it.Title}' length {it.Duration}");
+                    string play = Core.Audio.Decoders.NeedsDecoding(f) ? Core.Audio.Decoders.DecodedFile(f).GetAwaiter().GetResult() : f;
+                    using NAudio.Wave.WaveStream r = Core.Audio.Decoders.IsApe(f) ? new Core.Audio.ApeReader(f) : new NAudio.Wave.WaveFileReader(play);
+                    var buf = new byte[r.WaveFormat.AverageBytesPerSecond];
+                    long total = 0; int n; double peak = 0;
+                    while ((n = r.Read(buf, 0, buf.Length)) > 0) { total += n; if (r.WaveFormat.BitsPerSample == 16) for (int i = 0; i + 1 < n; i += 2) peak = Math.Max(peak, Math.Abs((short)(buf[i] | buf[i + 1] << 8)) / 32768.0); }
+                    r.Position = r.Length / 2;
+                    int afterSeek = r.Read(buf, 0, buf.Length);
+                    log.WriteLine($"  {r.WaveFormat} {r.TotalTime:mm\\:ss\\.f}, read {total:N0} bytes (peak {peak:0.00}), after seek {afterSeek:N0}, {sw.ElapsedMilliseconds} ms");
+                }
+                catch (Exception ex) { log.WriteLine($"{Path.GetFileName(f)}: FAILED {ex.GetType().Name}: {ex.Message}"); }
+            }
+            return 0;
+        }
+
         // Debug helper: the YouTube Music sign-in window for 15 s, nothing kept (Rinamp --ytsignin)
         if (args.Length >= 1 && args[0] == "--ytsignin")
         {
@@ -320,4 +347,40 @@ static class SingleInstance
 
     public static bool IsUrl(string s) =>
         s.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || s.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>For --decoders: makes an APE file from a WAV with Monkey's Audio's own library.</summary>
+static class DecoderTest
+{
+    const string Dll = "MACDll64.dll";
+    [System.Runtime.InteropServices.DllImport(Dll)] static extern IntPtr c_APECompress_Create(out int err);
+    [System.Runtime.InteropServices.DllImport(Dll, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern int c_APECompress_StartW(IntPtr h, string file, byte[] wfx, long maxBytes, int level, IntPtr header, long headerBytes);
+    [System.Runtime.InteropServices.DllImport(Dll)] static extern long c_APECompress_AddData(IntPtr h, byte[] data, int bytes);
+    [System.Runtime.InteropServices.DllImport(Dll)] static extern int c_APECompress_Finish(IntPtr h, IntPtr term, long termBytes, long wavTermBytes);
+    [System.Runtime.InteropServices.DllImport(Dll)] static extern void c_APECompress_Destroy(IntPtr h);
+
+    public static void MakeApe(string wav, string ape)
+    {
+        System.Runtime.InteropServices.NativeLibrary.Load(Path.Combine(Core.Audio.Decoders.Dir, Dll));
+        using var r = new NAudio.Wave.WaveFileReader(wav);
+        var f = r.WaveFormat;
+        var wfx = new byte[18];
+        BitConverter.GetBytes((short)1).CopyTo(wfx, 0); BitConverter.GetBytes((short)f.Channels).CopyTo(wfx, 2);
+        BitConverter.GetBytes(f.SampleRate).CopyTo(wfx, 4); BitConverter.GetBytes(f.AverageBytesPerSecond).CopyTo(wfx, 8);
+        BitConverter.GetBytes((short)f.BlockAlign).CopyTo(wfx, 12); BitConverter.GetBytes((short)f.BitsPerSample).CopyTo(wfx, 14);
+        var h = c_APECompress_Create(out int err);
+        if (h == IntPtr.Zero) throw new Exception("create " + err);
+        try
+        {
+            int rc = c_APECompress_StartW(h, ape, wfx, -1, 2000, IntPtr.Zero, -1);
+            if (rc != 0) throw new Exception("start " + rc);
+            var buf = new byte[f.AverageBytesPerSecond];
+            int n;
+            while ((n = r.Read(buf, 0, buf.Length)) > 0) c_APECompress_AddData(h, buf, n);
+            rc = c_APECompress_Finish(h, IntPtr.Zero, 0, 0);
+            if (rc != 0) throw new Exception("finish " + rc);
+        }
+        finally { c_APECompress_Destroy(h); }
+    }
 }

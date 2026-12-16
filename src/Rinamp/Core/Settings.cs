@@ -62,7 +62,14 @@ public sealed class Settings
     public List<string> YtPlaylists { get; set; } = new();
     /// <summary>YouTube Music playlists hidden from the library tree (their ids), and whether they show anyway.</summary>
     public List<string> YtHidden { get; set; } = new();
-    public List<string> YtArtists { get; set; } = new();          // subscribed artists, "id\tname", for the tree
+    public List<string> YtArtists { get; set; } = new();
+    public string DownloadFolder { get; set; } = "";
+    // the shuffled mix (right-click Shuffle): what goes in
+    public bool ShufLiked { get; set; } = true;
+    public bool ShufLocal { get; set; } = true;
+    public bool ShufRuns { get; set; }
+    public List<string> ShufPlOff { get; set; } = new();      // YouTube Music playlists left out
+    public List<string> ShufDirOff { get; set; } = new();     // local music folders left out                // where the last download went          // subscribed artists, "id\tname", for the tree
     public bool YtShowHidden { get; set; }
     public bool VideoVisible { get; set; }
     public int VideoX { get; set; } = int.MinValue;
@@ -147,7 +154,7 @@ public sealed class Settings
                 var s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(AppPaths.SettingsFile), Json) ?? new();
                 if (s.Bands is not { Length: 10 }) s.Bands = new float[10];
                 s.LibraryFolders ??= new();
-                s.LibColumns ??= new(); s.LibSort ??= new(); s.LibFolded ??= new(); s.LibExpanded ??= new();
+                s.LibColumns ??= new(); s.LibSort ??= new(); s.LibFolded ??= new(); s.LibExpanded ??= new(); s.ShufPlOff ??= new(); s.ShufDirOff ??= new();
                 return s;
             }
         }

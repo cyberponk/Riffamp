@@ -45,6 +45,8 @@
     <EmbeddedResource Include="Rinamp.ico" LogicalName="Rinamp.ico" />
     <None Update="Skins\*.wsz" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Skins\CREDITS.txt" CopyToOutputDirectory="PreserveNewest" />
+    <!-- decoders for APE, WavPack, Musepack and SNES music (see Decoders\README.txt) -->
+    <None Update="Decoders\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- the WebView2 package also references its WPF control; Rinamp is WinForms only -->

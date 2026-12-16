@@ -340,7 +340,7 @@ public sealed class LibraryWindow : SkinForm
         _search.SelectAll();
     }
 
-    static List<(string id, string name)> YtPlaylists(Settings s) =>
+    internal static List<(string id, string name)> YtPlaylists(Settings s) =>
         s.YtPlaylists.Select(x => x.Split('\t', 2)).Where(x => x.Length == 2).Select(x => (x[0], x[1])).ToList();
 
     /// <summary>Your playlists from YouTube Music, for the tree (kept in the settings for the next start).</summary>
@@ -387,6 +387,26 @@ public sealed class LibraryWindow : SkinForm
                 BuildSide(); Invalidate();
                 Flash($"Playlist \"{name.Trim()}\" made on YouTube Music");
                 YtRefreshPlaylists();
+            });
+        }, TaskScheduler.Default);
+    }
+
+    void YtRenamePlaylist(string id)
+    {
+        var old = YtPlaylists(App.S).FirstOrDefault(p => p.id == id).name ?? "";
+        var name = Dialogs.AskText(this, "Rename playlist", "New name:", old)?.Trim();
+        if (string.IsNullOrEmpty(name) || name == old) return;
+        Flash("Renaming...");
+        YtMusic.RenamePlaylist(id, name, CancellationToken.None).ContinueWith(t =>
+        {
+            if (IsDisposed) return;
+            BeginInvoke(() =>
+            {
+                if (t.IsFaulted) { Flash("Could not rename: " + t.Exception!.GetBaseException().Message); return; }
+                int i = App.S.YtPlaylists.FindIndex(x => x.StartsWith(id + "\t"));
+                if (i >= 0) App.S.YtPlaylists[i] = id + "\t" + name;
+                if (_key.Kind == ViewKind.YtPlaylist && _key.Arg == id) Rebuild(keepScroll: true); else { BuildSide(); Invalidate(); }
+                Flash($"Renamed to \"{name}\"");
             });
         }, TaskScheduler.Default);
     }
@@ -481,6 +501,7 @@ public sealed class LibraryWindow : SkinForm
             {
                 list.Add(new TItem(TK.Group, "Your library", 1));
                 list.Add(new TItem(TK.Item, "Liked music", 1, new ViewKey(ViewKind.YtLiked), Other: true));
+                list.Add(new TItem(TK.Action, "Shuffle all YouTube Music", 1, Action: "ytshuffle"));
                 var artists = YtArtists(s);
                 list.Add(new TItem(TK.Item, artists.Count > 0 ? $"Artists ({artists.Count})" : "Artists", 1, Other: true, Exp: "ytartists"));
                 if (IsOpen("ytartists"))
@@ -759,35 +780,9 @@ public sealed class LibraryWindow : SkinForm
         }, TaskScheduler.Default);
     }
 
-    bool _downloading;
-
-    /// <summary>Soranix's Download: the songs as MP3s in Music\Rinamp Downloads, one after another.</summary>
-    void YtDownloadTracks(List<Track> tracks)
-    {
-        var list = tracks.Where(t => YtMusic.IsYouTube(t.Path)).ToList();
-        if (list.Count == 0) { Flash("Select YouTube Music songs to download"); return; }
-        if (_downloading) { Flash("Already downloading: wait for it to finish"); return; }
-        if (list.Count > 25 && MessageBox.Show(this, $"Download {list.Count:N0} songs as MP3 to {YtDownload.Folder}?", "Rinamp", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
-        _downloading = true;
-        _ = Task.Run(async () =>
-        {
-            int ok = 0, failed = 0;
-            string? last = null;
-            for (int i = 0; i < list.Count; i++)
-            {
-                int n = i;
-                BeginInvoke(() => Flash($"Downloading {n + 1:N0} of {list.Count:N0}: {list[n].Title}"));
-                try { last = await YtDownload.Save(list[i], CancellationToken.None); ok++; }
-                catch (Exception ex) { failed++; App.LogError("download " + list[i].Path + ": " + ex); }
-            }
-            BeginInvoke(() =>
-            {
-                _downloading = false;
-                Flash(failed == 0 ? (ok == 1 ? $"Saved {Path.GetFileName(last)} in Music\\Rinamp Downloads" : $"Saved {ok:N0} songs in Music\\Rinamp Downloads")
-                    : $"Saved {ok:N0}, {failed:N0} failed (see errors.log)");
-            });
-        });
-    }
+    /// <summary>Soranix's Download: the songs as MP3s where you choose (a whole list: in a folder named after it).</summary>
+    void YtDownloadTracks(List<Track> tracks, bool whole = false) =>
+        App.DownloadSongs(this, tracks, whole && tracks.Count > 1 ? _view?.Title : null, Flash);
 
     string NumText(Track t, int i)
     {
@@ -845,23 +840,29 @@ public sealed class LibraryWindow : SkinForm
 
         // the right pane
         int rx = _treeCol.Right + pad, rw = c.Right - pad - rx;
-        _buttons.Add((new Rectangle(rx, c.Y + pad, 26 * u, 22 * u), "back", "◀"));
         _buttons.Add((new Rectangle(c.Right - pad - 22 * u, c.Y + pad, 22 * u, 22 * u), "help", "?"));
-        _searchRect = new Rectangle(rx + 30 * u, c.Y + pad, rw - 56 * u, 22 * u);
+        bool ytView = IsYt(_key.Kind);
+        int sx = rx;
+        if (ytView)
+        {
+            // Soranix's YouTube Music filters, left of the search box: All / Songs / Videos
+            foreach (var (id, label, w) in new[] { ("yt:all", "All", 34), ("yt:songs", "Songs", 46), ("yt:videos", "Videos", 50) })
+            {
+                _buttons.Add((new Rectangle(sx, c.Y + pad, w * u, 22 * u), id, label));
+                sx += w * u + 2 * u;
+            }
+            sx += 2 * u;
+        }
+        _searchRect = new Rectangle(sx, c.Y + pad, c.Right - pad - 26 * u - sx, 22 * u);
         int th = _search.PreferredHeight;
         _search.Bounds = new Rectangle(_searchRect.X + 6 * u, _searchRect.Y + (_searchRect.Height - th) / 2, _searchRect.Width - 12 * u, th);
-        bool ytView = IsYt(_key.Kind);
-        _titleRect = new Rectangle(rx, _searchRect.Bottom + pad, rw - 100 * u, (ytView ? 64 : 40) * u);
+        _titleRect = new Rectangle(rx, _searchRect.Bottom + pad, rw - 100 * u, 40 * u);
         _buttons.Add((new Rectangle(c.Right - pad - 96 * u, _titleRect.Y + 10 * u, 96 * u, 20 * u), "np", "Now Playing"));
         if (ytView)
         {
-            // Soranix's YouTube Music buttons, under the title: All / Songs / Videos, and Download
-            int bx2 = rx + _titleRect.Height + 8 * u;
-            foreach (var (id, label, w) in new[] { ("yt:all", "All", 34), ("yt:songs", "Songs", 46), ("yt:videos", "Videos", 50), ("", "", 8), ("ytdl", "Download", 70) })
-            {
-                if (id.Length > 0) _buttons.Add((new Rectangle(bx2, _titleRect.Bottom - 20 * u, w * u, 20 * u), id, label));
-                bx2 += w * u + 2 * u;
-            }
+            // Soranix's download icon, just left of Now Playing
+            _buttons.Add((new Rectangle(c.Right - pad - 96 * u - 2 * u - 24 * u, _titleRect.Y + 9 * u, 24 * u, 22 * u), "ytdl", "Download"));
+            _titleRect.Width -= 28 * u;
         }
 
         int by = c.Bottom - pad - btnH;
@@ -1231,7 +1232,8 @@ public sealed class LibraryWindow : SkinForm
                 "sort" => "Sort: " + SortLabel() + " ▾",
                 _ => text,
             };
-            DrawButton(g, r, label, _pressed == id || id == "yt:" + _ytFilter, font: id is "rescan" or "back" ? _bold : null);
+            if (id == "ytdl") { IconButtons.Download(g, r, _pressed == id, _hoverBtn == id, _view.Songs is { Count: > 0 }, Lighter(App.Skin.Gen.HeadBg, 1.6)); continue; }
+            DrawButton(g, r, label, _pressed == id || id == "yt:" + _ytFilter, font: id is "rescan" ? _bold : null);
         }
 
         // ---- status: a message, scan progress, or the count
@@ -1331,10 +1333,14 @@ public sealed class LibraryWindow : SkinForm
         if (!_content.Contains(p)) BeginMove();   // the frame's edges move the window
     }
 
+    string? _hoverBtn;   // the icon button under the mouse (drawn white)
+
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
         var p = e.Location;
+        var hb = _buttons.FirstOrDefault(b => b.id == "ytdl" && b.r.Contains(p)).id;
+        if (hb != _hoverBtn) { _hoverBtn = hb; Invalidate(); }
         switch (_drag)
         {
             case Drag.Split:
@@ -1379,6 +1385,7 @@ public sealed class LibraryWindow : SkinForm
     protected override void OnMouseLeave(EventArgs e)
     {
         base.OnMouseLeave(e);
+        if (_hoverBtn != null) { _hoverBtn = null; Invalidate(); }
         if (_sideHover >= 0) { _sideHover = -1; Invalidate(); }
     }
 
@@ -1426,13 +1433,12 @@ public sealed class LibraryWindow : SkinForm
                 else { Flash("Rescanning local music..."); App.RescanLibrary(); }
                 break;
             case "sort": ShowSortMenu(PointToScreen(new Point(btn.X, btn.Bottom))); break;
-            case "back": GoBack(); break;
             case "help": ShowSearchHelp(); break;
             case "np": App.ToggleNowPlaying(); break;
             case "yt:all": SetYtFilter("all"); break;
             case "yt:songs": SetYtFilter("songs"); break;
             case "yt:videos": SetYtFilter("videos"); break;
-            case "ytdl": YtDownloadTracks(_sel.Count > 0 ? Selected() : SelectedOrAll()); break;
+            case "ytdl": YtDownloadTracks(SelectedOrAll(), whole: _sel.Count == 0); break;
             case "play": PlaySelection(); break;
             case "enqueue": Enqueue(SelectedOrAll()); break;
             case "more": ShowRowMenu(PointToScreen(new Point(btn.X, btn.Bottom)), more: true); break;
@@ -1507,6 +1513,7 @@ public sealed class LibraryWindow : SkinForm
                 else if (it.Action == "ytin") YtSignIn();
                 else if (it.Action == "ytout") YtSignOut();
                 else if (it.Action == "ytartists") YtLoadArtists();
+                else if (it.Action == "ytshuffle") ShuffleMix.PlayAllYouTube(App);
                 return;
         }
         if (ExpKey(it) is { } ek && (arrowClick || dbl || it.Key == null))
@@ -1940,6 +1947,7 @@ public sealed class LibraryWindow : SkinForm
             m.Items.Add(Mi("Open", () => Navigate(ytk)));
             m.Items.Add(Mi("Play", () => { Navigate(ytk); if (Songs().Count > 0) App.PlayTracks(Songs(), 0); }));
             m.Items.Add(new ToolStripSeparator());
+            m.Items.Add(Mi("Rename playlist...", () => YtRenamePlaylist(id)));
             bool hidden = App.S.YtHidden.Contains(id);
             m.Items.Add(Mi(hidden ? "Unhide" : "Hide", () =>
             {

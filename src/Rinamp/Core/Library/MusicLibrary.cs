@@ -306,6 +306,12 @@ public sealed partial class MusicLibrary
             }
         }
         catch { /* no tags or not readable: names from the file name below */ }
+        if (f.Extension.Equals(".spc", StringComparison.OrdinalIgnoreCase) && Audio.Spc.Read(f.FullName) is { } spc)
+        {
+            // SNES music: its ID666 tag (the game is the album)
+            t.Title = spc.Title; t.Artist = intern(spc.Artist); t.Album = intern(spc.Game); t.Genre = intern("Game");
+            t.DurationMs = spc.LengthMs + spc.FadeMs; t.SampleRate = 32000; t.Channels = 2;
+        }
 
         if (t.Title.Length == 0)
         {

@@ -308,6 +308,13 @@ public static class YtMusic
         CheckStatus(doc);
     }
 
+    public static async Task RenamePlaylist(string playlistId, string name, CancellationToken ct)
+    {
+        var actions = new List<object> { new { action = "ACTION_SET_PLAYLIST_NAME", playlistName = name } };
+        using var doc = await Post("browse/edit_playlist", new Dictionary<string, object> { ["playlistId"] = playlistId, ["actions"] = actions }, ct);
+        CheckStatus(doc);
+    }
+
     static void CheckStatus(JsonDocument doc)
     {
         if (doc.RootElement.TryGetProperty("status", out var st) && st.GetString() is { } s && s != "STATUS_SUCCEEDED")

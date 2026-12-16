@@ -20,7 +20,8 @@ public sealed class PlaylistItem
 public sealed class Playlist
 {
     public static readonly string[] AudioExtensions =
-        { ".mp3", ".m4a", ".aac", ".mp4", ".flac", ".ogg", ".oga", ".wav", ".wma", ".aif", ".aiff", ".mp2" };
+        { ".mp3", ".m4a", ".aac", ".mp4", ".flac", ".ogg", ".oga", ".wav", ".wma", ".aif", ".aiff", ".mp2",
+          ".ape", ".wv", ".mpc", ".mp+", ".mpp", ".spc" };
     public static readonly string[] PlaylistExtensions = { ".m3u", ".m3u8" };
 
     public List<PlaylistItem> Items { get; } = new();

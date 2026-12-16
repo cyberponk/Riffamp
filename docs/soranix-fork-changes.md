@@ -36,7 +36,7 @@ For each change, the last column says where it stands in Rinamp.
 |---|---|
 | Local folders read in a worker thread; progress shows in the library; songs appear as found | Done |
 | No "Choose your music" question at start | n/a (no service switch) |
-| Right-click Shuffle: pick what goes into a shuffled mix (Liked music, each YouTube Music playlist, local music by folder); "Shuffle all YouTube Music" | Not yet |
+| Right-click Shuffle: pick what goes into a shuffled mix (Liked music, each YouTube Music playlist, local music by folder); "Shuffle all YouTube Music" | Done (right-click Shuffle; Library > YouTube Music) |
 | Mixed playlists: the website's "last song" cue could land on top of the requested song | n/a (no website player) |
 
 ## 06410a4: Library tree polish, seamless service switch, subfolders, more local formats
@@ -46,7 +46,7 @@ For each change, the last column says where it stands in Rinamp.
 | Combined tree: the other service's items grey, the open item white; root arrows red | Done (the playing service's root is white) |
 | Switching YouTube Music ↔ Local no longer blinks | n/a |
 | Local music folders expand into subfolders (collapsed by default); a subfolder lists the songs in and below it | Done |
-| WMA, ASF, MPG/MPEG, MP2, AC3 and non-PCM WAVs play (converted once with Windows' codecs); ffmpeg only for APE/MPC/WavPack | WMA, MP2, WAV play directly through Windows; APE/MPC/WavPack not yet |
+| WMA, ASF, MPG/MPEG, MP2, AC3 and non-PCM WAVs play (converted once with Windows' codecs); ffmpeg only for APE/MPC/WavPack | WMA, MP2, WAV play directly through Windows; APE through Monkey's Audio's DLL; WavPack and Musepack through their official decoders (no ffmpeg) |
 | A newly opened list starts at its top | Done |
 
 ## d838348: Keep music across switches, save layout to disk, SPC playback, close quits
@@ -56,5 +56,5 @@ For each change, the last column says where it stands in Rinamp.
 | The song playing keeps playing when you switch between Local and YouTube Music | n/a (one player for both) |
 | Window places and sizes, splitter and playlist kept in `ui-state.json`, written right after each change | Done (`settings.json`, saved after each move or resize) |
 | Local music opens from the saved library without reading the folders again; folders watched while running; refresh reads them all | Done |
-| SNES music (.spc) through `spc2wav.exe` (blargg's snes_spc), then MP3 | Not yet |
+| SNES music (.spc) through `spc2wav.exe` (blargg's snes_spc), then MP3 | Done (the same spc2wav.exe, kept as WAV) |
 | Closing the player quits (like Winamp); the tray stays an option | Done |

@@ -15,20 +15,25 @@ public static class YtDownload
 
     static readonly SemaphoreSlim OneAtATime = new(1, 1);
 
-    public static string FileFor(Track t)
+    public static string FileFor(Track t) => Path.Combine(Folder, FileName(t));
+
+    /// <summary>"Artist - Title.mp3", safe for a file name.</summary>
+    public static string FileName(Track t)
     {
         var name = (t.Artist.Length > 0 ? t.Artist + " - " : "") + (t.Title.Length > 0 ? t.Title : YtMusic.IdOf(t.Path));
         foreach (var c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
         if (name.Length > 150) name = name[..150];
-        return Path.Combine(Folder, name.Trim().TrimEnd('.') + ".mp3");
+        return name.Trim().TrimEnd('.') + ".mp3";
     }
 
     /// <summary>Saves one song; returns its file (already there: that file, untouched).</summary>
-    public static async Task<string> Save(Track t, CancellationToken ct)
+    public static Task<string> Save(Track t, CancellationToken ct) => Save(t, FileFor(t), overwrite: false, ct);
+
+    /// <summary>Saves one song as <paramref name="target"/> (kept as it is when it exists, unless <paramref name="overwrite"/>).</summary>
+    public static async Task<string> Save(Track t, string target, bool overwrite, CancellationToken ct)
     {
         var id = YtMusic.IdOf(t.Path) ?? throw new ArgumentException("not a YouTube Music song");
-        var target = FileFor(t);
-        if (File.Exists(target)) return target;
+        if (File.Exists(target) && !overwrite) return target;
         var audio = await YtMusic.AudioFile(id, ct).ConfigureAwait(false);
         var cover = await Task.Run(() => YtMusic.CoverBytes(id), ct).ConfigureAwait(false);
         await OneAtATime.WaitAsync(ct).ConfigureAwait(false);
@@ -36,7 +41,7 @@ public static class YtDownload
         {
             await Task.Run(() =>
             {
-                Directory.CreateDirectory(Folder);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                 var part = target + ".part";
                 MediaFoundationApi.Startup();
                 using (var reader = new MediaFoundationReader(audio))

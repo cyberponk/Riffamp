@@ -45,6 +45,9 @@ public sealed class NowPlayingWindow : SkinForm
     Font? _font, _bold, _now, _title, _small, _smallBold, _titleBar, _mono;
     int _fontScale;
 
+    int _iconsX;   // where the icon buttons start (the SYNCED tag goes left of them)
+    string? _hoverBtn;
+    ToolTip? _tip;
     Rectangle _content, _tabs, _art, _info, _lyr, _foot, _src, _offRect;
     readonly List<(Rectangle r, string id, string text)> _buttons = new();
 
@@ -232,6 +235,15 @@ public sealed class NowPlayingWindow : SkinForm
             _buttons.Add((new Rectangle(bx, y, bw * u, 20 * u), id, text));
             bx += (bw + 4) * u;
         }
+        _iconsX = _tabs.Right;
+        if (YtMusic.IsYouTube(_track?.Path))
+        {
+            // Soranix's download icon, and the YouTube one right of it, at the window's right
+            int iw = 20 * u, ih = 18 * u, iy = y + (20 * u - ih) / 2;
+            _buttons.Add((new Rectangle(_tabs.Right - iw, iy, iw, ih), "ytopen", "Open on YouTube Music"));
+            _buttons.Add((new Rectangle(_tabs.Right - 2 * iw - 3 * u, iy, iw, ih), "ytdl", "Download as MP3"));
+            _iconsX = _tabs.Right - 2 * iw - 3 * u;
+        }
         y = _tabs.Bottom + pad;
         bool cover = App.S.NpCover || App.S.NpVideo, lyrics = App.S.NpLyrics;
         int footH = lyrics ? 22 * u : 0, infoH = 40 * u;
@@ -242,14 +254,7 @@ public sealed class NowPlayingWindow : SkinForm
         _art = new Rectangle(x, y, w, artH);
         y += artH + (artH > 0 ? pad : 0);
         _info = new Rectangle(x, y, w, infoH);
-        if (YtMusic.IsYouTube(_track?.Path) && w > 150 * u)
-        {
-            // Soranix's buttons for a YouTube Music song: open it there, download it
-            int bw2 = 78 * u, bh = 18 * u;
-            _buttons.Add((new Rectangle(_info.Right - bw2, _info.Y + 1 * u, bw2, bh), "ytopen", "YouTube ↗"));
-            _buttons.Add((new Rectangle(_info.Right - bw2, _info.Y + 1 * u + bh + 2 * u, bw2, bh), "ytdl", "Download"));
-            _info.Width -= bw2 + 6 * u;
-        }
+
         y = _info.Bottom + pad;
         _lyr = lyrics ? new Rectangle(x, y, w, Math.Max(0, bottom - y)) : Rectangle.Empty;
         if (lyrics)
@@ -298,6 +303,9 @@ public sealed class NowPlayingWindow : SkinForm
         // tabs: LED buttons, and SYNCED / TEXT on the right
         foreach (var (r, id, text) in _buttons)
         {
+            var hi = Color.FromArgb(0x6a, 0x6e, 0x8c);
+            if (id == "ytdl") { IconButtons.Download(g, r, _pressed == id, _hoverBtn == id, true, hi); continue; }
+            if (id == "ytopen") { IconButtons.YouTube(g, r, _pressed == id, _hoverBtn == id, hi); continue; }
             bool? led = id switch { "cover" => App.S.NpCover, "lyrics" => App.S.NpLyrics, "video" => App.S.NpVideo, _ => null };
             DrawButton(g, r, text, _pressed == id, led);
         }
@@ -305,9 +313,11 @@ public sealed class NowPlayingWindow : SkinForm
         if (tag.Length > 0)
         {
             var sz = TextRenderer.MeasureText(tag, _mono);
-            var tr = new Rectangle(_tabs.Right - sz.Width - 8 * s, _tabs.Y + 2 * s, sz.Width + 8 * s, _tabs.Height - 4 * s);
-            g.FillRectangle(black, tr);
-            TextRenderer.DrawText(g, tag, _mono, tr, Green, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            int right = _iconsX - (_iconsX < _tabs.Right ? 4 * s : 0);
+            var tr = new Rectangle(right - sz.Width - 8 * s, _tabs.Y + 2 * s, sz.Width + 8 * s, _tabs.Height - 4 * s);
+            int lastTab = _buttons.Where(b => b.id is "cover" or "lyrics" or "video").Max(b => b.r.Right);
+            if (tr.X > lastTab + 2 * s) g.FillRectangle(black, tr); else tr = Rectangle.Empty;
+            if (!tr.IsEmpty) TextRenderer.DrawText(g, tag, _mono, tr, Green, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
         }
 
         // cover art
@@ -479,6 +489,21 @@ public sealed class NowPlayingWindow : SkinForm
     {
         base.OnMouseMove(e);
         Cursor = _lyrics is { Synced: true } && _lineRects.Any(l => l.r.Contains(e.Location)) ? Cursors.Hand : Cursors.Default;
+        var hb = _buttons.FirstOrDefault(b => b.id is "ytdl" or "ytopen" && b.r.Contains(e.Location));
+        if (hb.id != _hoverBtn)
+        {
+            _hoverBtn = hb.id;
+            Invalidate();
+            _tip ??= new ToolTip();
+            if (hb.id != null) _tip.Show(hb.id == "ytdl" ? "Download this song as an MP3" : "Open on YouTube Music", this, hb.r.X, hb.r.Bottom + 4 * S, 2500);
+            else _tip.Hide(this);
+        }
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (_hoverBtn != null) { _hoverBtn = null; _tip?.Hide(this); Invalidate(); }
     }
 
     protected override void OnMouseUp(MouseEventArgs e)
@@ -508,24 +533,10 @@ public sealed class NowPlayingWindow : SkinForm
         }
     }
 
-    bool _downloading;
-
-    /// <summary>The YouTube Music song as an MP3 in Music\Rinamp Downloads (as the library's Download).</summary>
+    /// <summary>Soranix's download: the song as an MP3, where you choose (the last folder first).</summary>
     void Download()
     {
-        if (_track is not { } t || !YtMusic.IsYouTube(t.Path) || _downloading) return;
-        _downloading = true;
-        Flash("Downloading...");
-        YtDownload.Save(t, CancellationToken.None).ContinueWith(task =>
-        {
-            if (IsDisposed) return;
-            BeginInvoke(() =>
-            {
-                _downloading = false;
-                if (task.IsFaulted) { App.LogError("download " + t.Path + ": " + task.Exception!.GetBaseException()); Flash("Download failed: " + task.Exception!.GetBaseException().Message); }
-                else Flash("Saved in Music\\Rinamp Downloads");
-            });
-        }, TaskScheduler.Default);
+        if (_track is { } t && YtMusic.IsYouTube(t.Path)) App.DownloadSongs(this, new[] { t }, null, Flash);
     }
 
     // cover and video share the top; something always shows
@@ -605,6 +616,7 @@ public sealed class NowPlayingWindow : SkinForm
         if (disposing)
         {
             _timer.Dispose();
+            _tip?.Dispose();
             _cts?.Cancel();
             _cover?.Dispose();
             foreach (var f in new[] { _font, _bold, _now, _title, _small, _smallBold, _titleBar, _mono }) f?.Dispose();

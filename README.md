@@ -41,14 +41,22 @@ Works now:
   Music) deletes it. Signed in: Artists (the ones you subscribed to: their songs, and their albums
   under each), new playlists, hide playlists (Show hidden shows them struck through), Remove from
   playlist / Remove from Liked music (also Delete), Save to Liked music, Add to a YouTube Music playlist
-- Soranix's All / Songs / Videos buttons on YouTube Music lists, and Download: the songs as tagged MP3s
-  (192 kbps, with the cover) in `Music\Rinamp Downloads`; the Now Playing window has Download and
-  YouTube ↗ (opens the song on YouTube Music) too
+- Soranix's All / Songs / Videos buttons (left of the search box in YouTube Music lists) and its ⤓
+  Download icon: the songs as tagged MP3s (192 kbps, with the cover) where you choose (one song: Save
+  as; several: a folder, and a whole list goes into a folder named after it; the last folder is
+  remembered). The Now Playing window has ⤓ and a YouTube icon (opens the song on YouTube Music)
+- Rename a YouTube Music playlist (right-click it in the library)
 - Videos of YouTube songs: the Video window (Alt+V; double-click for full screen) or the Now Playing
   window's Video tab. Rinamp plays the sound and keeps the silent video in step with it, in Windows' Edge
   WebView2 engine (no YouTube player, no ads). The engine runs only while a video shows (about 130 MB
   then) and closes with it
-- Local files: MP3, M4A/AAC, FLAC, OGG Vorbis, WAV, WMA, AIFF; internet streams (Ctrl+L)
+- Local files: MP3, M4A/AAC, FLAC, OGG Vorbis, WAV, WMA, AIFF; Monkey's Audio (APE), WavPack (WV),
+  Musepack (MPC) and SNES music (SPC, with its ID666 tag) through the small official decoders in
+  `Decoders` (licences there; WV, MPC and SPC are decoded once into a WAV in `Cache\Decoded`);
+  internet streams (Ctrl+L)
+- Shuffled mix (right-click Shuffle on the main window): tick Liked music, each YouTube Music playlist,
+  local music and each music folder, then Play shuffled mix; "Fewer switches" plays a few songs in a
+  row from each. Library > YouTube Music > Shuffle all YouTube Music
 - 10-band equalizer with preamp and presets; volume and balance; spectrum analyzer and oscilloscope
 
 Next: Radio, Plex, Navidrome, SoundCloud.

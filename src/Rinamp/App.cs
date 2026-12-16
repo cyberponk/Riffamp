@@ -211,7 +211,7 @@ public sealed class App : IDisposable
     void ShowError(string text) => ShowNote(text, 4000);
 
     /// <summary>A message in the main window's song title for a while.</summary>
-    void ShowNote(string text, int ms)
+    public void ShowNote(string text, int ms)
     {
         _error = text;
         _errorUntil = Environment.TickCount64 + ms;
@@ -269,6 +269,22 @@ public sealed class App : IDisposable
                     if (seq != _playSeq) return;                  // another song was asked for meanwhile
                     if (t.IsFaulted) PlayFailed(it, t.Exception!.GetBaseException());
                     else StartPlaying(it, t.Result, startAt, i);
+                });
+            }, TaskScheduler.Default);
+        }
+        else if (Core.Audio.Decoders.NeedsDecoding(it.Path))
+        {
+            // WavPack, Musepack, SNES music: decoded once into a WAV (a second or two), then played
+            Engine.Close();
+            ShowNote("Decoding...", 15000);
+            Task.Run(() => Core.Audio.Decoders.DecodedFile(it.Path)).ContinueWith(t =>
+            {
+                if (Main.IsDisposed) return;
+                Main.BeginInvoke(() =>
+                {
+                    if (seq != _playSeq) return;
+                    if (t.IsFaulted) PlayFailed(it, t.Exception!.GetBaseException());
+                    else { ShowNote("", 1); StartPlaying(it, t.Result, startAt, i); }
                 });
             }, TaskScheduler.Default);
         }
@@ -414,6 +430,72 @@ public sealed class App : IDisposable
     }
 
     /// <summary>Opens a web address in the default browser.</summary>
+    bool _downloading;
+
+    /// <summary>
+    /// Soranix's Download: asks where (one song: Save as, the last folder first; several: a folder, and a
+    /// whole list goes into a folder named after it), then saves the YouTube Music songs as MP3s one by one.
+    /// <paramref name="say"/> shows progress in the window that asked.
+    /// </summary>
+    public void DownloadSongs(IWin32Window owner, IReadOnlyList<Track> tracks, string? listName, Action<string> say)
+    {
+        var list = tracks.Where(t => Core.YouTube.YtMusic.IsYouTube(t.Path)).ToList();
+        if (list.Count == 0) { say("Only YouTube Music songs can be downloaded"); return; }
+        if (_downloading) { say("Already downloading: wait for it to finish"); return; }
+        var start = S.DownloadFolder is { Length: > 0 } f && Directory.Exists(f) ? f : Core.YouTube.YtDownload.Folder;
+        var targets = new List<string>();
+        if (list.Count == 1)
+        {
+            using var d = new SaveFileDialog
+            {
+                Title = "Download as MP3", Filter = "MP3 audio (*.mp3)|*.mp3", DefaultExt = "mp3", AddExtension = true,
+                InitialDirectory = start, FileName = Core.YouTube.YtDownload.FileName(list[0]), OverwritePrompt = true,
+            };
+            Directory.CreateDirectory(start);
+            if (d.ShowDialog(owner) != DialogResult.OK) return;
+            targets.Add(d.FileName);
+            S.DownloadFolder = Path.GetDirectoryName(d.FileName) ?? start;
+        }
+        else
+        {
+            using var d = new FolderBrowserDialog
+            {
+                Description = listName != null ? $"Download {list.Count:N0} songs as MP3: choose a folder (a folder \"{listName}\" is made in it)" : $"Download {list.Count:N0} songs as MP3 into this folder",
+                UseDescriptionForTitle = true, InitialDirectory = start, ShowNewFolderButton = true,
+            };
+            Directory.CreateDirectory(start);
+            if (d.ShowDialog(owner) != DialogResult.OK) return;
+            S.DownloadFolder = d.SelectedPath;
+            var dir = d.SelectedPath;
+            if (listName != null)
+            {
+                var safe = string.Concat(listName.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)).Trim().TrimEnd('.');
+                if (safe.Length > 0) dir = Path.Combine(dir, safe);
+            }
+            targets.AddRange(list.Select(t => Path.Combine(dir, Core.YouTube.YtDownload.FileName(t))));
+        }
+        _downloading = true;
+        var ui = Main;
+        _ = Task.Run(async () =>
+        {
+            int ok = 0, failed = 0;
+            for (int i = 0; i < list.Count; i++)
+            {
+                int n = i;
+                ui.BeginInvoke(() => say(list.Count == 1 ? "Downloading..." : $"Downloading {n + 1:N0} of {list.Count:N0}: {list[n].Title}"));
+                try { await Core.YouTube.YtDownload.Save(list[i], targets[i], overwrite: list.Count == 1, CancellationToken.None); ok++; }
+                catch (Exception ex) { failed++; LogError("download " + list[i].Path + ": " + ex); }
+            }
+            ui.BeginInvoke(() =>
+            {
+                _downloading = false;
+                var where = Path.GetDirectoryName(targets[0]);
+                say(failed == 0 ? (ok == 1 ? $"Saved {Path.GetFileName(targets[0])}" : $"Saved {ok:N0} songs in {where}")
+                    : $"Saved {ok:N0}, {failed:N0} failed (see errors.log)");
+            });
+        });
+    }
+
     public void OpenUrl(string url)
     {
         try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose(); }
