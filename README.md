@@ -15,6 +15,9 @@ Works now:
   (`artist:"Name" album: title: year:1990-1999`); movable splitter; columns that can be moved, resized,
   shown or hidden; Soranix's song menu (play, add to queue, add to My playlists, favorites, sleep timer,
   go to artist/album, share)
+- Now Playing window (Alt+N, or the library's Now Playing button), like Soranix's: cover art (from the
+  song's tags or cover/folder images), lyrics (the song's .lrc or tags, else LRCLIB, kept on disk) that
+  follow the song (click a line to go there; ◀ ▶ shift them; Search picks other lyrics)
 - Every window keeps its place and size; the library also keeps its splitter, columns, sorting and open
   folders
 - Library store like Winamp's Media Library: one binary file, 13,000 songs load in ~30 ms, rescans only
@@ -26,7 +29,7 @@ Works now:
 - Local files: MP3, M4A/AAC, FLAC, OGG Vorbis, WAV, WMA, AIFF; internet streams (Ctrl+L)
 - 10-band equalizer with preamp and presets; volume and balance; spectrum analyzer and oscilloscope
 
-Next: Now Playing window (cover, lyrics, video) · YouTube Music · Radio, Plex, Navidrome, SoundCloud.
+Next: YouTube Music and its video window · Radio, Plex, Navidrome, SoundCloud.
 
 ## Keys
 
@@ -38,6 +41,7 @@ Next: Now Playing window (cover, lyrics, video) · YouTube Music · Radio, Plex,
 | Ctrl+Z / Ctrl+B | start / end of the list | Num 1 / Num 3 | 10 songs back / forward |
 | S / R | shuffle / repeat | Alt+G / Alt+E | equalizer / library |
 | Ctrl+P | preferences | Ctrl+T | time elapsed / remaining |
+| Alt+N | Now Playing (cover, lyrics) | | |
 | Ctrl+A | always on top | Ctrl+E / Ctrl+D | EasyMove / double size |
 
 In the library's list: ↑ ↓ PgUp PgDn Home End move (Shift extends), Ctrl+A selects all, Enter plays,

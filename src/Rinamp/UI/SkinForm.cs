@@ -183,6 +183,38 @@ public abstract class SkinForm : Form
         foreach (var (x, y) in GripRidges) App.Skin.Draw(g, "gen", x, y, 1, 1, x0 + x, y0 + y);
     }
 
+    /// <summary>
+    /// The frame of the skin's general windows (gen.bmp: library, Now Playing), at skin size, with
+    /// room for a title <paramref name="titleW"/> wide in the middle of the title bar.
+    /// </summary>
+    protected void DrawGenFrame(Graphics g, int titleW, bool closePressed)
+    {
+        var sk = App.Skin;
+        int ay = IsActive ? 0 : 21;
+        sk.Draw(g, "gen", 0, ay, 25, 20, 0, 0);
+        for (int x = 25; x < LW - 25; x += 25) sk.Draw(g, "gen", 104, ay, Math.Min(25, LW - 25 - x), 20, x, 0);
+        int tx = (LW - titleW) / 2;
+        sk.Draw(g, "gen", 26, ay, 25, 20, tx - 25, 0);
+        for (int x = tx; x < tx + titleW; x += 25) sk.Draw(g, "gen", 52, ay, Math.Min(25, tx + titleW - x), 20, x, 0);
+        sk.Draw(g, "gen", 78, ay, 25, 20, tx + titleW, 0);
+        sk.Draw(g, "gen", 130, ay, 25, 20, LW - 25, 0);
+        if (closePressed) sk.Draw(g, "gen", 148, 42, 9, 9, LW - 12, 4);
+
+        const int top = 20, bottom = 14;
+        for (int y = top; y < LH - bottom; y += 29)
+        {
+            int h = Math.Min(29, LH - bottom - y);
+            sk.Draw(g, "gen", 127, 42, 11, h, 0, y);
+            sk.Draw(g, "gen", 139, 42, 8, h, LW - 8, y);
+        }
+        for (int x = 125; x < LW - 125; x += 25) sk.Draw(g, "gen", 127, 72, Math.Min(25, LW - 125 - x), 14, x, LH - 14);
+        sk.Draw(g, "gen", 0, 42, Math.Min(125, LW / 2 + 1), 14, 0, LH - 14);
+        sk.Draw(g, "gen", Math.Max(0, 125 - (LW - LW / 2)), 57, Math.Min(125, LW - LW / 2), 14, Math.Max(LW - 125, LW / 2), LH - 14);
+
+        using var bg = new SolidBrush(sk.Gen.WinBg);
+        g.FillRectangle(bg, 11, top, LW - 11 - 8, LH - top - bottom);
+    }
+
     protected abstract void Render(Graphics g);
     protected virtual void RenderOverlay(Graphics g, int scale) { }
 

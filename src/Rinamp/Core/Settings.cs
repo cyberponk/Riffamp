@@ -47,6 +47,15 @@ public sealed class Settings
     public Dictionary<string, string> LibSort { get; set; } = new();      // column set → "Sort" or "Sort desc"
     public List<string> LibFolded { get; set; } = new();          // folded roots: "lf", "ytm"
     public List<string> LibExpanded { get; set; } = new();        // open folders in the sidebar
+    // Now Playing window (cover art, lyrics)
+    public bool NpVisible { get; set; }
+    public int NpX { get; set; } = int.MinValue;
+    public int NpY { get; set; } = int.MinValue;
+    public int NpW { get; set; } = 330;
+    public int NpH { get; set; } = 480;
+    public bool NpCover { get; set; } = true;
+    public bool NpLyrics { get; set; } = true;
+    public int LyricsOffsetMs { get; set; }                         // + shows the lyrics later
     public int PrefsX { get; set; } = int.MinValue;
     public int PrefsY { get; set; } = int.MinValue;
     public int PrefsW { get; set; }

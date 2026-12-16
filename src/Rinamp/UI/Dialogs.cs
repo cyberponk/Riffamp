@@ -52,6 +52,53 @@ public static class Dialogs
         return f.ShowDialog(owner) == DialogResult.OK && box.Text.Trim().Length > 0 ? box.Text.Trim() : null;
     }
 
+    /// <summary>
+    /// Search lyrics yourself (as Soranix's Search): type words, pick the right lyrics.
+    /// Returns null when cancelled; Id null = go back to the lyrics found automatically.
+    /// </summary>
+    public static (long? Id, bool Ok) SearchLyrics(IWin32Window owner, string words, Func<string, Task<List<Core.LyricsCandidate>>> search)
+    {
+        using var f = NewForm("Search lyrics", 560, 400);
+        f.FormBorderStyle = FormBorderStyle.Sizable;
+        f.MinimumSize = new Size(420, 280);
+        var box = new TextBox { Location = new Point(12, 12), Width = 440, Text = words, Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top };
+        var go = new Button { Text = "Search", Location = new Point(460, 10), Size = new Size(88, 26), Anchor = AnchorStyles.Right | AnchorStyles.Top };
+        var list = new ListBox { Location = new Point(12, 44), Size = new Size(536, 268), IntegralHeight = false, Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top | AnchorStyles.Bottom };
+        var note = new Label { Location = new Point(12, 318), Size = new Size(536, 20), Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom, Text = "From LRCLIB (lrclib.net). Your pick is kept for this song." };
+        var auto = new Button { Text = "Automatic lyrics", Size = new Size(130, 28), Location = new Point(12, 360), Anchor = AnchorStyles.Left | AnchorStyles.Bottom };
+        f.Controls.AddRange(new Control[] { box, go, list, note, auto });
+        var (ok, _) = Buttons(f, "Use these");
+        ok.Enabled = false;
+        bool automatic = false;
+        auto.Click += (_, _) => { automatic = true; f.DialogResult = DialogResult.OK; };
+        var found = new List<Core.LyricsCandidate>();
+        async void Run()
+        {
+            var q = box.Text.Trim();
+            if (q.Length == 0) return;
+            go.Enabled = false; note.Text = "Searching...";
+            try
+            {
+                found = await search(q);
+                list.Items.Clear();
+                foreach (var c in found) list.Items.Add(c);
+                note.Text = found.Count == 0 ? "Nothing found: try other words." : $"{found.Count} found. Double-click one, or select it and press Use these.";
+                if (found.Count > 0) list.SelectedIndex = 0;
+            }
+            catch (Exception e) { if (!f.IsDisposed) note.Text = "Could not reach the lyrics service: " + e.Message; }
+            finally { if (!f.IsDisposed) go.Enabled = true; }
+        }
+        go.Click += (_, _) => Run();
+        box.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { Run(); e.Handled = e.SuppressKeyPress = true; } };
+        list.SelectedIndexChanged += (_, _) => ok.Enabled = list.SelectedIndex >= 0;
+        list.DoubleClick += (_, _) => { if (list.SelectedIndex >= 0) f.DialogResult = DialogResult.OK; };
+        f.AcceptButton = null;
+        f.Shown += (_, _) => { box.SelectAll(); Run(); };
+        if (f.ShowDialog(owner) != DialogResult.OK) return (null, false);
+        if (automatic) return (null, true);
+        return list.SelectedIndex >= 0 ? (found[list.SelectedIndex].Id, true) : (null, false);
+    }
+
     /// <summary>Asks for a time in the song (m:ss, h:mm:ss or seconds).</summary>
     public static TimeSpan? AskTime(IWin32Window owner, TimeSpan now, TimeSpan length)
     {

@@ -536,32 +536,7 @@ public sealed class LibraryWindow : SkinForm
         return (int)Math.Ceiling(TextRenderer.MeasureText(TitleText, _titleFont).Width / (double)S) + 6;
     }
 
-    protected override void Render(Graphics g)
-    {
-        var sk = App.Skin;
-        int ay = IsActive ? 0 : 21;
-        sk.Draw(g, "gen", 0, ay, 25, 20, 0, 0);
-        for (int x = 25; x < LW - 25; x += 25) sk.Draw(g, "gen", 104, ay, Math.Min(25, LW - 25 - x), 20, x, 0);
-        int tw = TitleWidthL(), tx = (LW - tw) / 2;
-        sk.Draw(g, "gen", 26, ay, 25, 20, tx - 25, 0);
-        for (int x = tx; x < tx + tw; x += 25) sk.Draw(g, "gen", 52, ay, Math.Min(25, tx + tw - x), 20, x, 0);
-        sk.Draw(g, "gen", 78, ay, 25, 20, tx + tw, 0);
-        sk.Draw(g, "gen", 130, ay, 25, 20, LW - 25, 0);
-        if (_closePressed) sk.Draw(g, "gen", 148, 42, 9, 9, LW - 12, 4);
-
-        for (int y = FrameT; y < LH - FrameB; y += 29)
-        {
-            int h = Math.Min(29, LH - FrameB - y);
-            sk.Draw(g, "gen", 127, 42, 11, h, 0, y);
-            sk.Draw(g, "gen", 139, 42, 8, h, LW - 8, y);
-        }
-        for (int x = 125; x < LW - 125; x += 25) sk.Draw(g, "gen", 127, 72, Math.Min(25, LW - 125 - x), 14, x, LH - 14);
-        sk.Draw(g, "gen", 0, 42, Math.Min(125, LW / 2 + 1), 14, 0, LH - 14);
-        sk.Draw(g, "gen", Math.Max(0, 125 - (LW - LW / 2)), 57, Math.Min(125, LW - LW / 2), 14, Math.Max(LW - 125, LW / 2), LH - 14);
-
-        using var bg = new SolidBrush(sk.Gen.WinBg);
-        g.FillRectangle(bg, FrameL, FrameT, LW - FrameL - FrameR, LH - FrameT - FrameB);
-    }
+    protected override void Render(Graphics g) => DrawGenFrame(g, TitleWidthL(), _closePressed);
 
     const TextFormatFlags Flags = TextFormatFlags.PreserveGraphicsClipping | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis;
     const TextFormatFlags ArrowFlags = TextFormatFlags.PreserveGraphicsClipping | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding;

@@ -20,6 +20,7 @@ public sealed class App : IDisposable
     public MainWindow Main { get; }
     public EqWindow EqWin { get; }
     public LibraryWindow LibWin { get; }
+    public NowPlayingWindow NpWin { get; }
     public MusicLibrary Library { get; }
     public int Scale { get; private set; }
 
@@ -83,12 +84,15 @@ public sealed class App : IDisposable
         Main = new MainWindow(this);
         EqWin = new EqWindow(this);
         LibWin = new LibraryWindow(this);
+        NpWin = new NowPlayingWindow(this);
         Windows.SnapDistance = S.SnapWindows ? S.SnapDistance : 0;
         Windows.Register(Main, isMain: true);
         Windows.Register(EqWin);
         Windows.Register(LibWin);
+        Windows.Register(NpWin);
         EqWin.Owner = Main;
         LibWin.Owner = Main;
+        NpWin.Owner = Main;
         if (S.MainZoom > 0) Main.SetZoom(S.MainZoom);
         if (S.EqZoom > 0) EqWin.SetZoom(S.EqZoom);
         PlaceWindows();
@@ -105,6 +109,7 @@ public sealed class App : IDisposable
         {
             if (S.EqVisible) EqWin.Show();
             if (S.LibVisible) LibWin.Show();
+            if (S.NpVisible) NpWin.Show();
             ApplySettings();
             Main.Activate();
             Main.TrackChanged();
@@ -146,6 +151,7 @@ public sealed class App : IDisposable
         EqWin.Location = S.EqX == int.MinValue || !OnScreen(eq) ? new Point(main.X, main.Y + Main.Height) : eq;
         var lib = new Point(S.LibX, S.LibY);
         LibWin.Location = S.LibX == int.MinValue || !OnScreen(lib) ? new Point(main.X, main.Y + Main.Height + EqWin.Height) : lib;
+        PlaceNowPlaying();
     }
 
     static bool OnScreen(Point p) => Screen.AllScreens.Any(sc => sc.WorkingArea.Contains(new Point(p.X + 20, p.Y + 5)));
@@ -425,11 +431,33 @@ public sealed class App : IDisposable
         Main.Invalidate();
     }
 
-    /// <summary>Now Playing window (cover, lyrics, video): for now the library's queue view.</summary>
+    /// <summary>The Now Playing window (cover art, lyrics): its saved place, else beside the library.</summary>
+    void PlaceNowPlaying()
+    {
+        var np = new Point(S.NpX, S.NpY);
+        if (S.NpX != int.MinValue && OnScreen(np)) { NpWin.Location = np; return; }
+        var wa = Screen.FromControl(LibWin).WorkingArea;
+        int x = LibWin.Right;
+        if (x + NpWin.Width > wa.Right) x = Math.Max(wa.Left, LibWin.Left - NpWin.Width);
+        NpWin.Location = new Point(x, Math.Min(LibWin.Top, Math.Max(wa.Top, wa.Bottom - NpWin.Height)));
+    }
+
+    public void ToggleNowPlaying()
+    {
+        if (NpWin.Visible) NpWin.Hide();
+        else
+        {
+            if (S.NpX == int.MinValue) PlaceNowPlaying();
+            NpWin.Show();
+        }
+        S.NpVisible = NpWin.Visible;
+        SaveLayout();
+    }
+
+    /// <summary>The library's Now Playing button: shows the window (or brings it forward).</summary>
     public void ShowNowPlaying()
     {
-        if (!LibWin.Visible) ToggleLibrary();
-        LibWin.ShowView(new ViewKey(ViewKind.Queue));
+        if (!NpWin.Visible) ToggleNowPlaying(); else NpWin.Activate();
     }
 
     void SetTopMost(bool on)
@@ -983,6 +1011,7 @@ public sealed class App : IDisposable
             case Keys.R when none: ToggleRepeat(); return true;
             case Keys.G when e.Alt: ToggleEq(); return true;
             case Keys.E when e.Alt: ToggleLibrary(); return true;
+            case Keys.N when e.Alt: ToggleNowPlaying(); return true;
             case Keys.P when ctrl: ShowPreferences(); return true;
             case Keys.T when ctrl: ToggleTimeDisplay(); return true;
             case Keys.A when ctrl: SetTopMost(!S.OnTop); return true;
@@ -1081,6 +1110,7 @@ public sealed class App : IDisposable
         m.Items.Add(new ToolStripSeparator());
         m.Items.Add(Item("Library", ToggleLibrary, LibWin.Visible, "Alt+E"));
         m.Items.Add(Item("Equalizer", ToggleEq, EqWin.Visible, "Alt+G"));
+        m.Items.Add(Item("Now Playing", ToggleNowPlaying, NpWin.Visible, "Alt+N"));
         m.Items.Add(new ToolStripSeparator());
 
         var size = Sub("Size",
@@ -1148,7 +1178,10 @@ public sealed class App : IDisposable
             S.MainX = Main.Left; S.MainY = Main.Top;
             S.EqX = EqWin.Left; S.EqY = EqWin.Top;
             S.LibX = LibWin.Left; S.LibY = LibWin.Top;
+            if (NpWin.Visible) { S.NpX = NpWin.Left; S.NpY = NpWin.Top; }
         }
+        S.NpVisible = NpWin.Visible;
+        S.NpW = NpWin.LW; S.NpH = NpWin.LH;
         S.EqVisible = EqWin.Visible;
         S.LibVisible = LibWin.Visible;
         S.LibW = LibWin.LW; S.LibH = LibWin.LH;
@@ -1198,6 +1231,8 @@ public sealed class App : IDisposable
         LibWin.SetLogicalSize(640, 500);
         LibWin.ShowView(new ViewKey(ViewKind.AllSongs));
         Save(LibWin, "library-tall.png");
+        NpWin.LoadForRender(60_000);
+        Save(NpWin, "nowplaying.png");
         using (var prefs = new PreferencesWindow(this) { StartPosition = FormStartPosition.Manual, Location = new Point(-5000, 0) })
         {
             prefs.Show();
