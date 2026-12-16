@@ -5,7 +5,8 @@ namespace Rinamp.Core.Library;
 public enum ViewKind
 {
     AllSongs, Albums, Artists, Genres, Years, RecentlyAdded, MostPlayed, RecentlyPlayed, Favorites,
-    Folder, Album, Artist, Genre, Year, Search, Queue, Playlist, YtSearch, YtDiscover, YtLiked, YtPlaylist, YtArtist, YtAlbum,
+    Folder, Album, Artist, Genre, Year, Search, Queue, Playlist, YtSearch, YtDiscover, YtLiked, YtPlaylist, YtArtist, YtAlbum, YtAllPlaylists,
+    RadioSearch, RadioShelf, RadioFavs,
 }
 
 /// <summary>What the library window shows. Arg: the folder, album id, artist, genre, year, search text or playlist name.</summary>
@@ -286,6 +287,14 @@ public static class LibraryViews
                 return Songs(key, "Artist", list.ToList(), sort, desc, null, ai);
             case ViewKind.YtAlbum:
                 return Songs(key, "Album", list.ToList(), sort, desc, null, ai);
+            case ViewKind.YtAllPlaylists:
+                return Songs(key, "All my playlists", list.ToList(), sort, desc, null, ai);
+            case ViewKind.RadioSearch:
+                return Songs(key, key.Arg.Length > 0 ? $"Radio: {key.Arg}" : "Search radio", list.ToList(), sort, desc, null, ai);
+            case ViewKind.RadioShelf:
+                return Songs(key, Radio.RadioBrowser.Shelves.FirstOrDefault(x => x.id == key.Arg).name ?? "Radio", list.ToList(), sort, desc, null, ai);
+            case ViewKind.RadioFavs:
+                return Songs(key, "Favorite stations", list.ToList(), sort, desc, null, ai);
             case ViewKind.Folder:
             {
                 var root = key.Arg.TrimEnd('\\', '/');

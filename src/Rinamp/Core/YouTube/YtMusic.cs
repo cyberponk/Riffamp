@@ -173,7 +173,10 @@ public static class YtMusic
     static async Task<JsonDocument> Post(string endpoint, Dictionary<string, object> body, CancellationToken ct)
     {
         body["context"] = new { client = new { clientName = "WEB_REMIX", clientVersion = ClientVersion, hl = "en", gl = "US" } };
-        using var req = new HttpRequestMessage(HttpMethod.Post, Api + endpoint + "?prettyPrint=false")
+        // a "more" part: its token goes in the address too (older lists only read it there)
+        var more = body.TryGetValue("continuation", out var c) && c is string tok
+            ? $"&ctoken={Uri.EscapeDataString(tok)}&continuation={Uri.EscapeDataString(tok)}&type=next" : "";
+        using var req = new HttpRequestMessage(HttpMethod.Post, Api + endpoint + "?prettyPrint=false" + more)
         {
             Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json"),
         };
@@ -331,28 +334,114 @@ public static class YtMusic
             }
     }
 
-    /// <summary>The artists you subscribed to: (channel id, name).</summary>
+    /// <summary>Notes on what YouTube Music answered (written to errors.log by the app), for problems seen only signed in.</summary>
+    public static Action<string>? Diag;
+
+    /// <summary>The artists you subscribed to: (channel id, name), every page of them.</summary>
     public static async Task<List<(string id, string name)>> Subscriptions(CancellationToken ct)
     {
-        var list = new List<(string, string)>();
+        var list = new List<(string id, string name)>();
+        var seen = new HashSet<string>();
         var body = new Dictionary<string, object> { ["browseId"] = "FEmusic_library_corpus_artists" };
-        for (int page = 0; page < 20; page++)
+        int pages = 0;
+        for (; pages < 60; pages++)
         {
             using var doc = await Post("browse", body, ct);
-            var parts = new[] { "musicShelfRenderer", "musicShelfContinuation", "appendContinuationItemsAction" }.SelectMany(k => Walk(doc.RootElement, k)).ToList();
-            foreach (var part in parts)
-                foreach (var r in Renderers(part))
+            int before = list.Count;
+            // rows (a list) or covers (a grid): each links to the artist's page
+            foreach (var r in Walk(doc.RootElement, "musicResponsiveListItemRenderer").Concat(Walk(doc.RootElement, "musicTwoRowItemRenderer")))
+            {
+                var bid = Walk(r, "browseEndpoint").Select(b => b.TryGetProperty("browseId", out var x) ? x.GetString() : null).FirstOrDefault(x => x != null && x.StartsWith("UC"));
+                if (bid == null || !seen.Add(bid)) continue;
+                string name = r.TryGetProperty("flexColumns", out var cols) && cols.GetArrayLength() > 0 ? string.Concat(Runs(cols[0]).Select(x => x.text))
+                    : r.TryGetProperty("title", out var t) ? Text(t) : "";
+                if (name.Length > 0) list.Add((bid, name));
+            }
+            var next = NextToken(new[] { doc.RootElement });
+            Diag?.Invoke($"subscribed artists, page {pages + 1}: {list.Count - before} new, {(next != null ? "more to come" : "last page")}");
+            if (next == null || list.Count == before && pages > 0) break;
+            body = new Dictionary<string, object> { ["continuation"] = next };
+        }
+        return list.OrderBy(a => a.name, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
+
+    /// <summary>A section of YouTube Music's home page: its songs, and the playlists / albums it shows.</summary>
+    public sealed record HomeShelf(string Title, List<Track> Songs, List<string> Lists);
+
+    static readonly string[] HomeWant = { "Listen again", "Music videos for you", "Featured playlists for you", "Albums for you",
+        "New releases", "Mixed for you", "Song mixes", "Trending songs for you" };
+
+    /// <summary>The home page's sections, as Soranix's Discover shows them (the ones it wants first).</summary>
+    public static async Task<List<HomeShelf>> Home(CancellationToken ct)
+    {
+        var shelves = new List<HomeShelf>();
+        var body = new Dictionary<string, object> { ["browseId"] = "FEmusic_home" };
+        for (int page = 0; page < 4; page++)
+        {
+            using var doc = await Post("browse", body, ct);
+            foreach (var shelf in Walk(doc.RootElement, "musicCarouselShelfRenderer"))
+            {
+                var title = shelf.TryGetProperty("header", out var h) ? Walk(h, "title").Select(Text).FirstOrDefault(x => x.Length > 0) ?? "" : "";
+                if (title.Length == 0 || shelves.Any(x => x.Title == title)) continue;
+                var songs = new List<Track>();
+                var lists = new List<string>();
+                var seen = new HashSet<string>();
+                foreach (var r in Renderers(shelf)) if (SongOf(r) is { } t && seen.Add(t.Path)) songs.Add(t);
+                foreach (var r in Walk(shelf, "musicTwoRowItemRenderer"))
                 {
-                    var bid = Walk(r, "browseEndpoint").Select(b => b.TryGetProperty("browseId", out var x) ? x.GetString() : null).FirstOrDefault(x => x != null);
-                    if (bid == null || !r.TryGetProperty("flexColumns", out var cols) || cols.GetArrayLength() == 0) continue;
-                    var name = string.Concat(Runs(cols[0]).Select(x => x.text));
-                    if (name.Length > 0 && !list.Any(a => a.Item1 == bid)) list.Add((bid, name));
+                    if (CardSong(r) is { } t) { if (seen.Add(t.Path)) songs.Add(t); continue; }
+                    if (r.TryGetProperty("navigationEndpoint", out var ne) && ne.TryGetProperty("browseEndpoint", out var be) &&
+                        be.TryGetProperty("browseId", out var b) && b.GetString() is { } bid && (bid.StartsWith("VL") && bid != "VLLM" || bid.StartsWith("MPREb")))
+                    {
+                        if (r.TryGetProperty("title", out var tt)) _names[bid] = Text(tt);
+                        lists.Add(bid);
+                    }
                 }
-            var next = NextToken(parts);
+                if (songs.Count > 0 || lists.Count > 0) shelves.Add(new HomeShelf(title, songs, lists));
+            }
+            var next = Walk(doc.RootElement, "nextContinuationData").Select(n => n.TryGetProperty("continuation", out var c) ? c.GetString() : null).FirstOrDefault(c => c != null)
+                ?? NextToken(new[] { doc.RootElement });
             if (next == null) break;
             body = new Dictionary<string, object> { ["continuation"] = next };
         }
+        static bool Same(string a, string w) => string.Equals(System.Text.RegularExpressions.Regex.Replace(a, @"\s+", " ").Trim(), w, StringComparison.OrdinalIgnoreCase)
+            || w.StartsWith("Trending") && a.StartsWith("Trending", StringComparison.OrdinalIgnoreCase);
+        var wanted = HomeWant.Select(w => shelves.FirstOrDefault(s => Same(s.Title, w))).Where(s => s != null).Select(s => s!).Distinct().ToList();
+        return wanted.Concat(shelves.Where(x => !wanted.Contains(x))).Take(10).ToList();
+    }
+
+    static readonly ConcurrentDictionary<string, string> _names = new();
+
+    /// <summary>A home section's songs: its own, else (playlists / albums) songs from its first ones, taken in turn.</summary>
+    public static async Task<List<Track>> ShelfSongs(HomeShelf shelf, CancellationToken ct)
+    {
+        if (shelf.Songs.Count >= 5 || shelf.Lists.Count == 0) return shelf.Songs;
+        var parts = await Task.WhenAll(shelf.Lists.Take(6).Select(async id =>
+        {
+            try { return id.StartsWith("MPREb") ? await AlbumSongs(id, ct) : await BrowseAll(id, 25, ct); } catch { return new List<Track>(); }
+        }));
+        var list = new List<Track>(shelf.Songs);
+        var seen = new HashSet<string>(list.Select(t => t.Path));
+        for (int i = 0; i < 25; i++)
+            foreach (var part in parts)
+                if (i < part.Count && seen.Add(part[i].Path)) list.Add(part[i]);
         return list;
+    }
+
+    /// <summary>Songs of all the playlists given (three read at a time), each once.</summary>
+    public static async Task<List<Track>> PlaylistsSongs(IEnumerable<string> ids, CancellationToken ct)
+    {
+        var all = ids.ToList();
+        var parts = new List<Track>[all.Count];
+        using var three = new SemaphoreSlim(3);
+        await Task.WhenAll(all.Select(async (id, i) =>
+        {
+            await three.WaitAsync(ct);
+            try { parts[i] = await Playlist(id, ct); } catch { parts[i] = new(); }
+            finally { three.Release(); }
+        }));
+        var seen = new HashSet<string>();
+        return parts.SelectMany(p => p).Where(t => seen.Add(t.Path)).ToList();
     }
 
     /// <summary>The first artist a search finds (their channel id), or null.</summary>
@@ -395,7 +484,9 @@ public static class YtMusic
             if (!pt.Contains("ALBUM") || list.Any(a => a.Item1 == id)) continue;
             list.Add((id, r.TryGetProperty("title", out var t) ? Text(t) : "", r.TryGetProperty("subtitle", out var st) ? Text(st) : ""));
         }
-        return list;
+        // oldest first (no year: last)
+        static int Year(string sub) => Regex.Match(sub, @"\b(19|20)\d\d\b") is { Success: true } m ? int.Parse(m.Value) : 9999;
+        return list.Select((a, i) => (a, i)).OrderBy(x => Year(x.a.Item3)).ThenBy(x => x.i).Select(x => x.a).ToList();
     }
 
     /// <summary>An album's songs, with its name and cover (album pages leave them out of each row).</summary>

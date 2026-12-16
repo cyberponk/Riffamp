@@ -13,6 +13,8 @@ public static class CoverArt
     {
         if (YouTube.YtMusic.IdOf(path) is { } ytId)
             return (max <= 160 ? YouTube.YtMusic.ThumbBytes(ytId) : YouTube.YtMusic.CoverBytes(ytId)) is { } yb ? Decode(yb, max) : null;
+        if (Radio.RadioBrowser.Find(path) != null)
+            return Radio.RadioBrowser.IconBytes(path) is { } rb ? Decode(rb, max) : null;
         if (SingleInstance.IsUrl(path)) return null;
         try
         {

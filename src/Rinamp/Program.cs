@@ -46,6 +46,13 @@ static class Program
         }
 
         // Debug helper: decodes each file given (APE, WavPack, Musepack, SPC) and reports (Rinamp --decoders <log> files...)
+        // Debug helper: Radio Browser lists, and a few seconds read from stations (Rinamp --radio <log> <shelf|name:..|tag:..|country:..>)
+        if (args.Length >= 3 && args[0] == "--radio")
+        {
+            DecoderTest.RadioTest(args[1], args[2]);
+            return 0;
+        }
+
         if (args.Length >= 3 && args[0] == "--decoders")
         {
             using var log = new StreamWriter(args[1]) { AutoFlush = true };
@@ -119,6 +126,24 @@ static class Program
                 var d = Core.YouTube.YtMusic.Discover(default).GetAwaiter().GetResult();
                 log.WriteLine($"discover: {d.Count} songs in {sw.ElapsedMilliseconds} ms");
                 foreach (var t in d.Take(8)) log.WriteLine($"  {t.Path} | {t.Title} | {t.Artist} | {t.Album} | {t.DurationMs / 1000}s");
+                return;
+            }
+            if (words == "home")
+            {
+                Core.YouTube.YtMusic.Diag = m => log.WriteLine("  diag: " + m);
+                var home = Core.YouTube.YtMusic.Home(default).GetAwaiter().GetResult();
+                log.WriteLine($"home: {home.Count} sections in {sw.ElapsedMilliseconds} ms");
+                foreach (var h in home)
+                {
+                    var songs = Core.YouTube.YtMusic.ShelfSongs(h, default).GetAwaiter().GetResult();
+                    log.WriteLine($"  {h.Title}: {h.Songs.Count} songs, {h.Lists.Count} lists -> {songs.Count} songs; first: {songs.FirstOrDefault()?.Title}");
+                }
+                var big = home.SelectMany(h => h.Lists).FirstOrDefault(l => l.StartsWith("VL"));
+                if (big != null)
+                {
+                    var all = Core.YouTube.YtMusic.Playlist(big[2..], default).GetAwaiter().GetResult();
+                    log.WriteLine($"playlist {big}: {all.Count} songs (paging)");
+                }
                 return;
             }
             if (words.StartsWith("kinds:"))
@@ -382,5 +407,36 @@ static class DecoderTest
             if (rc != 0) throw new Exception("finish " + rc);
         }
         finally { c_APECompress_Destroy(h); }
+    }
+
+    internal static void RadioTest(string log, string what)
+    {
+        using var w = new StreamWriter(log) { AutoFlush = true };
+        try
+        {
+            var ct = CancellationToken.None;
+            var list = what.Contains(':')
+                ? Core.Radio.RadioBrowser.Search(what[(what.IndexOf(':') + 1)..], what[..what.IndexOf(':')], ct).GetAwaiter().GetResult()
+                : Core.Radio.RadioBrowser.Shelf(what, ct).GetAwaiter().GetResult();
+            w.WriteLine($"{list.Count} stations");
+            foreach (var t in list.Take(12)) w.WriteLine($"  {t.Title} | {t.Artist} | {t.Album} | {t.Path}");
+            int ok = 0;
+            foreach (var t in list.Take(6))
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                try
+                {
+                    using var r = Core.Audio.AudioEngine.OpenReader(t.Path);
+                    var buf = new byte[r.WaveFormat.AverageBytesPerSecond];
+                    long got = 0;
+                    for (int i = 0; i < 3; i++) { int n = r.Read(buf, 0, buf.Length); if (n <= 0) break; got += n; }
+                    w.WriteLine($"  OK {t.Title}: {r.WaveFormat}, len {r.TotalTime}, read {got / (double)r.WaveFormat.AverageBytesPerSecond:0.0}s in {sw.ElapsedMilliseconds} ms");
+                    ok++;
+                }
+                catch (Exception ex) { w.WriteLine($"  FAIL {t.Title} ({t.Album}) after {sw.ElapsedMilliseconds} ms: {ex.GetType().Name}: {ex.Message}"); }
+            }
+            w.WriteLine($"{ok} of {Math.Min(6, list.Count)} opened");
+        }
+        catch (Exception ex) { w.WriteLine("ERROR " + ex); }
     }
 }

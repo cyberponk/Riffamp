@@ -63,6 +63,7 @@ public sealed class Settings
     /// <summary>YouTube Music playlists hidden from the library tree (their ids), and whether they show anyway.</summary>
     public List<string> YtHidden { get; set; } = new();
     public List<string> YtArtists { get; set; } = new();
+    public List<Core.Radio.RadioStation> RadioFavs { get; set; } = new();
     public string DownloadFolder { get; set; } = "";
     // the shuffled mix (right-click Shuffle): what goes in
     public bool ShufLiked { get; set; } = true;

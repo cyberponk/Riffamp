@@ -96,7 +96,7 @@ public sealed class NowPlayingWindow : SkinForm
         if (_video != null) _video.Placeholder = null;
         _cover?.Dispose(); _cover = null;
         _lyrics = null; _cur = -1; _scroll = _scrollTarget = 0;
-        _track = item == null ? null : App.Library.Find(item.Path) ?? Core.YouTube.YtMusic.Find(item.Path) ?? Track.FromItem(item);
+        _track = item == null ? null : App.Library.Find(item.Path) ?? Core.YouTube.YtMusic.Find(item.Path) ?? Core.Radio.RadioBrowser.TrackFor(item.Path) ?? Track.FromItem(item);
         if (LW > 0) DoLayout();   // the YouTube buttons come and go
         _lyricsMsg = item == null ? "Play a song and its lyrics show up here." : "Looking for lyrics...";
         Invalidate();
@@ -116,7 +116,7 @@ public sealed class NowPlayingWindow : SkinForm
     {
         var item = App.Pl.CurrentItem;
         _key = item?.Path;
-        _track = item == null ? null : App.Library.Find(item.Path) ?? Core.YouTube.YtMusic.Find(item.Path) ?? Track.FromItem(item);
+        _track = item == null ? null : App.Library.Find(item.Path) ?? Core.YouTube.YtMusic.Find(item.Path) ?? Core.Radio.RadioBrowser.TrackFor(item.Path) ?? Track.FromItem(item);
         if (item == null || _track == null) return;
         var path = item.Path;
         _cover = Task.Run(() => CoverArt.Load(path)).Result;   // (not on this thread: it may wait for the internet)
@@ -303,9 +303,8 @@ public sealed class NowPlayingWindow : SkinForm
         // tabs: LED buttons, and SYNCED / TEXT on the right
         foreach (var (r, id, text) in _buttons)
         {
-            var hi = Color.FromArgb(0x6a, 0x6e, 0x8c);
-            if (id == "ytdl") { IconButtons.Download(g, r, _pressed == id, _hoverBtn == id, true, hi); continue; }
-            if (id == "ytopen") { IconButtons.YouTube(g, r, _pressed == id, _hoverBtn == id, hi); continue; }
+            if (id == "ytdl") { DrawButton(g, r, "", _pressed == id, null); IconButtons.DownloadGlyph(g, r, _pressed == id, Color.White); continue; }
+            if (id == "ytopen") { DrawButton(g, r, "", _pressed == id, null); IconButtons.YouTubeGlyph(g, r, _pressed == id, _hoverBtn == id); continue; }
             bool? led = id switch { "cover" => App.S.NpCover, "lyrics" => App.S.NpLyrics, "video" => App.S.NpVideo, _ => null };
             DrawButton(g, r, text, _pressed == id, led);
         }

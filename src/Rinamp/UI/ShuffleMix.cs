@@ -139,6 +139,9 @@ static class ShuffleMix
                 {
                     if (mix.Count == 0) { app.ShowNote("Nothing to shuffle: sign in to YouTube Music or add a music folder (right-click Shuffle)", 4000); return; }
                     app.PlayTracks(mix, 0);
+                    // the mix shows in the library, as the list playing
+                    if (!app.LibWin.Visible) app.ToggleLibrary();
+                    app.LibWin.ShowView(new ViewKey(ViewKind.Queue));
                     app.ShowNote($"{title}: {mix.Count:N0} songs" + (total > mix.Count ? $" (a random {Max:N0} of {total:N0})" : ""), 4000);
                 });
             }

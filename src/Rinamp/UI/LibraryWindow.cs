@@ -1,6 +1,7 @@
 using Rinamp.Core;
 using Rinamp.Core.Library;
 
+using Rinamp.Core.Radio;
 using Rinamp.Core.YouTube;
 
 namespace Rinamp.UI;
@@ -166,13 +167,15 @@ public sealed class LibraryWindow : SkinForm
         _search.KeyDown += (_, e) =>
         {
             if (e.KeyCode == Keys.Enter) { _searchTimer.Stop(); DoSearch(); e.SuppressKeyPress = true; }
-            else if (e.KeyCode == Keys.Escape) { _search.Text = ""; FocusList(); e.SuppressKeyPress = true; }
+            else if (e.KeyCode == Keys.Escape) { _search.Text = ""; _searchTimer.Stop(); DoSearch(); FocusList(); e.SuppressKeyPress = true; }
             else if (e.KeyCode == Keys.Down) { FocusList(); MoveFocus(_focus < 0 ? 0 : _focus); e.SuppressKeyPress = true; }
         };
+        // "?" opens the commands menu at once (it isn't typed)
+        _search.KeyPress += (_, e) => { if (e.KeyChar == '?') { e.Handled = true; BeginInvoke(ShowSearchHelp); } };
         Controls.Add(_search);
 
         var s = app.S;
-        if (Enum.TryParse<ViewKind>(s.LibView, out var k) && k is not (ViewKind.Search or ViewKind.YtSearch) && (k is not (ViewKind.YtLiked or ViewKind.YtPlaylist or ViewKind.YtArtist or ViewKind.YtAlbum) || YtAccount.SignedIn)) _key = new ViewKey(k, s.LibViewArg ?? "");
+        if (Enum.TryParse<ViewKind>(s.LibView, out var k) && k is not (ViewKind.Search or ViewKind.YtSearch or ViewKind.RadioSearch) && (k is not (ViewKind.YtLiked or ViewKind.YtPlaylist or ViewKind.YtArtist or ViewKind.YtAlbum or ViewKind.YtAllPlaylists) || YtAccount.SignedIn)) _key = new ViewKey(k, s.LibViewArg ?? "");
         if (_key.Kind == ViewKind.Playlist && !MyPlaylists.Exists(_key.Arg)) _key = new ViewKey(ViewKind.AllSongs);
         LoadSort();
         SetLogicalSize(Math.Max(MinW, s.LibW), Math.Max(MinH, s.LibH));
@@ -242,12 +245,74 @@ public sealed class LibraryWindow : SkinForm
         ViewKind.Queue => App.QueueTracks(),
         ViewKind.Playlist => MyPlaylists.Tracks(key.Arg, App.Library),
         _ when IsYt(key.Kind) => _yt.TryGetValue(DataKey(key), out var found) ? YtFiltered(key, found) : Array.Empty<Track>(),
+        ViewKind.RadioFavs => App.S.RadioFavs.Select(st => RadioBrowser.TrackOf(st)).ToList(),
+        _ when IsRadio(key.Kind) => _yt.TryGetValue(DataKey(key), out var stations) ? stations : Array.Empty<Track>(),
         _ => Array.Empty<Track>(),
     };
 
+    // ---------------------------------------------------------------- Radio (Radio Browser, as in Soranix)
+
+    static bool IsRadio(ViewKind k) => k is ViewKind.RadioSearch or ViewKind.RadioShelf or ViewKind.RadioFavs;
+    static bool IsOnline(ViewKind k) => IsYt(k) || IsRadio(k);
+
+    string _radioBy = "name";    // the search finds stations by name, genre (tag) or country
+    string _radioLast = "";
+
+    void SetRadioBy(string by)
+    {
+        if (_radioBy == by) return;
+        _radioBy = by;
+        _search.PlaceholderText = RadioPlaceholder;
+        if (_key.Kind == ViewKind.RadioSearch) YtLoad(_key);
+        Rebuild();
+    }
+
+    string RadioPlaceholder => _radioBy switch
+    {
+        "tag" => "A genre, e.g. jazz, lofi, rock (Enter)",
+        "country" => "A country, e.g. Brazil, Germany, UK (Enter)",
+        _ => "Search radio stations (Enter)",
+    };
+
+    void RadioSearch(string q)
+    {
+        _radioLast = q;
+        var key = new ViewKey(ViewKind.RadioSearch, q);
+        if (_key != key) Navigate(key); else Rebuild(keepScroll: true);
+    }
+
+    void OpenRadioSearch()
+    {
+        RadioSearch(_radioLast);
+        if (_search.Text != _radioLast) { _search.Text = _radioLast; _searchTimer.Stop(); }
+        _search.Focus();
+        _search.SelectAll();
+    }
+
+    /// <summary>Radio's box tops the tree: one of its lists is open, or (Now playing) a station plays.</summary>
+    bool RadioBox => IsRadio(_key.Kind) || _key.Kind == ViewKind.Queue && PlayingSvc == "rad";
+
+    bool IsFavStation(Track t) => App.S.RadioFavs.Any(s => s.Url.Equals(t.Path, StringComparison.OrdinalIgnoreCase));
+
+    void RadioFav(List<Track> stations, bool add)
+    {
+        int n = 0;
+        foreach (var t in stations)
+        {
+            if (RadioBrowser.Find(t.Path) is not { } st) continue;
+            bool has = IsFavStation(t);
+            if (add && !has) { App.S.RadioFavs.Add(st); n++; }
+            if (!add && has) { App.S.RadioFavs.RemoveAll(s => s.Url.Equals(t.Path, StringComparison.OrdinalIgnoreCase)); n++; }
+        }
+        App.S.Save();
+        Flash(add ? (n == 1 ? "Added to your favorite stations" : $"{n} added to your favorite stations")
+                  : (n == 1 ? "Removed from your favorite stations" : $"{n} removed from your favorite stations"));
+        if (_key.Kind == ViewKind.RadioFavs) Rebuild(keepScroll: true); else { BuildSide(); Invalidate(); }
+    }
+
     // ---------------------------------------------------------------- YouTube Music
 
-    static bool IsYt(ViewKind k) => k is ViewKind.YtSearch or ViewKind.YtDiscover or ViewKind.YtLiked or ViewKind.YtPlaylist or ViewKind.YtArtist or ViewKind.YtAlbum;
+    static bool IsYt(ViewKind k) => k is ViewKind.YtSearch or ViewKind.YtDiscover or ViewKind.YtLiked or ViewKind.YtPlaylist or ViewKind.YtArtist or ViewKind.YtAlbum or ViewKind.YtAllPlaylists;
 
     // Soranix's All / Songs / Videos buttons: a search asks YouTube Music for that kind, other lists are filtered here
     string _ytFilter = "all";
@@ -256,7 +321,8 @@ public sealed class LibraryWindow : SkinForm
     readonly HashSet<string> _ytAlbumsBusy = new();
     bool _ytArtistsBusy;
 
-    ViewKey DataKey(ViewKey k) => k.Kind == ViewKind.YtSearch ? new ViewKey(k.Kind, _ytFilter + "\n" + k.Arg) : k;
+    ViewKey DataKey(ViewKey k) => k.Kind == ViewKind.YtSearch ? new ViewKey(k.Kind, _ytFilter + "\n" + k.Arg)
+        : k.Kind == ViewKind.RadioSearch ? new ViewKey(k.Kind, _radioBy + "\n" + k.Arg) : k;
 
     IReadOnlyList<Track> YtFiltered(ViewKey key, List<Track> l) =>
         key.Kind == ViewKind.YtSearch || _ytFilter == "all" ? l
@@ -278,23 +344,29 @@ public sealed class LibraryWindow : SkinForm
     /// <summary>Gets a YouTube Music list (once; again with <paramref name="refresh"/>) and shows it when it comes.</summary>
     void YtLoad(ViewKey key, bool refresh = false)
     {
-        if (key.Kind == ViewKind.YtSearch && key.Arg.Length == 0) return;
+        if (key.Kind is ViewKind.YtSearch or ViewKind.RadioSearch && key.Arg.Length == 0 || key.Kind == ViewKind.RadioFavs) return;
         var view = key;
+        var radioBy = _radioBy;
         key = DataKey(key);
         if (_ytBusy.Contains(key) || !refresh && _yt.ContainsKey(key)) return;
         _ytBusy.Add(key);
         _ytError.Remove(key);
         Invalidate();
         var ct = CancellationToken.None;
-        Task<List<Track>> task = view.Kind switch
+        var myLists = YtPlaylists(App.S).Where(p => !App.S.YtHidden.Contains(p.id)).Select(p => p.id).ToList();
+        // (on the thread pool: nothing waits for this window's thread)
+        Task<List<Track>> task = Task.Run(() => view.Kind switch
         {
             ViewKind.YtSearch => YtMusic.Search(view.Arg, _ytFilter, ct),
-            ViewKind.YtDiscover => YtMusic.Discover(ct),
+            ViewKind.YtDiscover => YtDiscoverSongs(view.Arg, ct),
+            ViewKind.YtAllPlaylists => YtMusic.PlaylistsSongs(myLists, ct),
             ViewKind.YtLiked => YtMusic.Liked(ct),
             ViewKind.YtArtist => YtMusic.ArtistSongs(view.Arg, ct),
             ViewKind.YtAlbum => YtMusic.AlbumSongs(view.Arg, ct),
+            ViewKind.RadioSearch => RadioBrowser.Search(view.Arg, radioBy, ct),
+            ViewKind.RadioShelf => RadioBrowser.Shelf(view.Arg, ct),
             _ => YtMusic.Playlist(view.Arg, ct),
-        };
+        });
         task.ContinueWith(t =>
         {
             if (IsDisposed) return;
@@ -308,6 +380,32 @@ public sealed class LibraryWindow : SkinForm
         }, TaskScheduler.Default);
     }
 
+    // ---- Discover new music: YouTube Music's home sections (Soranix's), as buttons left of Now Playing
+    volatile List<YtMusic.HomeShelf>? _ytHome;
+
+    async Task<List<Track>> YtDiscoverSongs(string section, CancellationToken ct)
+    {
+        var home = _ytHome ??= await YtMusic.Home(ct);
+        var shelf = home.FirstOrDefault(h => h.Title == section) ?? home.FirstOrDefault();
+        return shelf == null ? new List<Track>() : await YtMusic.ShelfSongs(shelf, ct);
+    }
+
+    string? DiscoverSection => _key.Kind != ViewKind.YtDiscover || _ytHome is not { Count: > 0 } home ? null
+        : home.Any(h => h.Title == _key.Arg) ? _key.Arg : home[0].Title;
+
+    void ShowDiscoverMore(Point screen)
+    {
+        var m = new ContextMenuStrip();
+        foreach (var h in _ytHome ?? new())
+        {
+            var t = h.Title;
+            m.Items.Add(Mi(t, () => Navigate(new ViewKey(ViewKind.YtDiscover, t), push: false), check: t == DiscoverSection));
+        }
+        m.Items.Add(new ToolStripSeparator());
+        m.Items.Add(Mi("Get them again", () => { _ytHome = null; foreach (var k in _yt.Keys.Where(k => k.Kind == ViewKind.YtDiscover).ToList()) _yt.Remove(k); YtLoad(_key, refresh: true); }, "F5"));
+        Show(m, screen);
+    }
+
     /// <summary>Searches YouTube Music for songs and shows them (searched once per words).</summary>
     void YtSearch(string q)
     {
@@ -315,6 +413,8 @@ public sealed class LibraryWindow : SkinForm
         var key = new ViewKey(ViewKind.YtSearch, q);
         if (_key != key) Navigate(key); else Rebuild(keepScroll: true);
     }
+
+    public bool YtLoading => _ytBusy.Count > 0;
 
     /// <summary>For --render: shows Discover got elsewhere.</summary>
     public void ShowYtDiscover(List<Track> found)
@@ -367,7 +467,8 @@ public sealed class LibraryWindow : SkinForm
         using var w = new YtSignInWindow(App, App.S.YtForget);
         if (w.ShowDialog(this) != DialogResult.OK) return;
         Flash(YtAccount.Name.Length > 0 ? $"Signed in to YouTube Music as {YtAccount.Name}" : "Signed in to YouTube Music");
-        _yt.Remove(new ViewKey(ViewKind.YtDiscover));   // picked for you now
+        _ytHome = null;   // picked for you now
+        foreach (var k in _yt.Keys.Where(k => k.Kind == ViewKind.YtDiscover).ToList()) _yt.Remove(k);
         YtRefreshPlaylists();
         Navigate(new ViewKey(ViewKind.YtLiked));
     }
@@ -389,6 +490,24 @@ public sealed class LibraryWindow : SkinForm
                 YtRefreshPlaylists();
             });
         }, TaskScheduler.Default);
+    }
+
+    /// <summary>Every song of your (shown) playlists, played; shuffled if asked or if Shuffle is on.</summary>
+    void YtPlayAllPlaylists(bool shuffle)
+    {
+        var key = new ViewKey(ViewKind.YtAllPlaylists);
+        Navigate(key);
+        void Go()
+        {
+            if (!_yt.TryGetValue(key, out var l) || l.Count == 0) return;
+            var list = l.ToList();
+            if (shuffle) ShufflePlay(list);
+            else App.PlayTracks(list, App.S.Shuffle ? Random.Shared.Next(list.Count) : 0);
+        }
+        if (_yt.ContainsKey(key)) { Go(); return; }
+        Flash("Reading your playlists...");
+        void Wait() { if (_ytBusy.Contains(key)) BeginInvoke(async () => { await Task.Delay(300); Wait(); }); else Go(); }
+        Wait();
     }
 
     void YtRenamePlaylist(string id)
@@ -433,6 +552,9 @@ public sealed class LibraryWindow : SkinForm
         _view = LibraryViews.Build(App.Library, _key, ListFor(_key), _sort, _desc);
         if (_key.Kind == ViewKind.YtPlaylist && YtPlaylists(App.S).FirstOrDefault(p => p.id == _key.Arg).name is { } plName) _view.Title = plName;
         if (_key.Kind is ViewKind.YtArtist or ViewKind.YtAlbum && _ytNames.TryGetValue(_key.Arg, out var ytName)) _view.Title = ytName;
+        if (IsRadio(_key.Kind) && _view.Songs != null) _view.Subtitle = _view.Songs.Count == 1 ? "1 station" : $"{_view.Songs.Count:N0} stations";
+        if (DiscoverSection is { } sec && _view.Songs != null) _view.Subtitle = $"{sec}: {_view.Songs.Count:N0} songs";
+        ApplyFilter();
         DoLayout();
         if (!keepScroll) { _top = 0; _sel.Clear(); _focus = _anchor = -1; }
         else
@@ -443,6 +565,35 @@ public sealed class LibraryWindow : SkinForm
         BuildSide();
         ClampScroll();
         Invalidate();
+    }
+
+    // ---- the search box filters the list that is open (Soranix: "search in this folder / playlist")
+    string _filter = "";
+    int[]? _rowMap;   // filtered row -> its place in the whole list (the queue and playlists act on places)
+
+    int Orig(int row) => _rowMap != null && row >= 0 && row < _rowMap.Length ? _rowMap[row] : row;
+
+    void ApplyFilter()
+    {
+        _rowMap = null;
+        if (_view == null || _filter.Length == 0 || _key.Kind is ViewKind.YtSearch or ViewKind.RadioSearch) return;
+        var v = _view;
+        if (v.Songs != null)
+        {
+            var hits = LibraryViews.Search(v.Songs, _filter);
+            var set = new HashSet<Track>(hits, ReferenceEqualityComparer.Instance);
+            var map = new List<int>();
+            var songs = new List<Track>();
+            for (int i = 0; i < v.Songs.Count; i++) if (set.Contains(v.Songs[i])) { map.Add(i); songs.Add(v.Songs[i]); }
+            _rowMap = map.ToArray();
+            _view = new ViewResult { Key = v.Key, Title = v.Title, Subtitle = $"{songs.Count:N0} of {v.Songs.Count:N0} songs match \"{_filter}\"", Songs = songs };
+        }
+        else if (v.Groups != null)
+        {
+            var words = _filter.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var groups = v.Groups.Where(g => words.All(w => (g.Name + " " + g.Sub).ToLowerInvariant().Contains(w))).ToList();
+            _view = new ViewResult { Key = v.Key, Title = v.Title, Subtitle = $"{groups.Count:N0} of {v.Groups.Count:N0} match \"{_filter}\"", Groups = groups };
+        }
     }
 
     void BuildSide()
@@ -527,7 +678,7 @@ public sealed class LibraryWindow : SkinForm
                 }
                 var pls = YtPlaylists(s);
                 var shown = pls.Where(p => s.YtShowHidden || !s.YtHidden.Contains(p.id)).ToList();
-                list.Add(new TItem(TK.Group, $"Playlists ({shown.Count})", 1, Action: "ytplaylists"));
+                list.Add(new TItem(TK.Group, $"Playlists ({shown.Count})", 1, new ViewKey(ViewKind.YtAllPlaylists), Action: "ytplaylists"));
                 foreach (var (id, name) in shown)
                     list.Add(new TItem(TK.Item, name, 1, new ViewKey(ViewKind.YtPlaylist, id), Hidden: s.YtHidden.Contains(id)));
             }
@@ -536,6 +687,19 @@ public sealed class LibraryWindow : SkinForm
                 list.Add(new TItem(TK.Group, "Your library", 1));
                 list.Add(new TItem(TK.Action, "Sign in to YouTube Music", 1, Action: "ytin"));
             }
+        }
+
+        // Radio, a row apart
+        list.Add(new TItem(TK.Space, "", 0));
+        list.Add(new TItem(TK.Root, "Radio", 0, Root: "rad"));
+        if (!s.LibFolded.Contains("rad"))
+        {
+            list.Add(new TItem(TK.Group, "Find stations", 1));
+            list.Add(new TItem(TK.Item, "Search radio", 1, new ViewKey(ViewKind.RadioSearch, _radioLast), Other: true));
+            foreach (var (id, name, _) in RadioBrowser.Shelves)
+                list.Add(new TItem(TK.Item, name, 1, new ViewKey(ViewKind.RadioShelf, id), Other: true));
+            list.Add(new TItem(TK.Group, "Your stations", 1));
+            list.Add(new TItem(TK.Item, s.RadioFavs.Count > 0 ? $"Favorites ({s.RadioFavs.Count})" : "Favorites", 1, new ViewKey(ViewKind.RadioFavs), Other: true));
         }
 
         // rows inside a green group are indented under it; each row knows its service
@@ -594,8 +758,21 @@ public sealed class LibraryWindow : SkinForm
         }, TaskScheduler.Default);
     }
 
+    /// <summary>YouTube Music's box tops the tree: one of its lists is open, or (Now playing) its song plays.</summary>
+    bool YtBox => IsYt(_key.Kind) || _key.Kind == ViewKind.Queue && PlayingSvc == "ytm";
+
+    void ShowYtAccountMenu(Point screen)
+    {
+        var m = new ContextMenuStrip();
+        m.Items.Add(new ToolStripMenuItem("Signed in" + (YtAccount.Name.Length > 0 ? " as " + YtAccount.Name : "")) { Enabled = false });
+        m.Items.Add(Mi("Open YouTube Music in the browser", () => App.OpenUrl("https://music.youtube.com")));
+        m.Items.Add(new ToolStripSeparator());
+        m.Items.Add(Mi("Sign out...", YtSignOut));
+        Show(m, screen);
+    }
+
     /// <summary>The service of the song playing: its tree root is white.</summary>
-    string PlayingSvc => YtMusic.IsYouTube(App.Pl.CurrentItem?.Path) ? "ytm" : "lf";
+    string PlayingSvc => YtMusic.IsYouTube(App.Pl.CurrentItem?.Path) ? "ytm" : RadioBrowser.IsStation(App.Pl.CurrentItem?.Path) ? "rad" : "lf";
 
     Font? _strike;
     Font Strike()
@@ -610,12 +787,13 @@ public sealed class LibraryWindow : SkinForm
         if (push) _back.Push(_key);
         _key = key;
         LoadSort();
-        if (key.Kind is not (ViewKind.Search or ViewKind.YtSearch) && _search.Text.Length > 0) { _search.Text = ""; _searchTimer.Stop(); }
-        bool yt = key.Kind == ViewKind.YtSearch;
-        _search.PlaceholderText = yt ? "Search YouTube Music (Enter)" : "Search (? for commands)";
-        _searchTimer.Interval = yt ? 700 : 300;
-        if (IsYt(key.Kind)) YtLoad(key);
-        if (key.Kind is not (ViewKind.Search or ViewKind.YtSearch)) { App.S.LibView = key.Kind.ToString(); App.S.LibViewArg = key.Arg; }
+        if (key.Kind is not (ViewKind.YtSearch or ViewKind.RadioSearch) && _search.Text.Length > 0) { _search.Text = ""; _searchTimer.Stop(); }
+        _filter = "";
+        bool yt = key.Kind == ViewKind.YtSearch, rad = key.Kind == ViewKind.RadioSearch;
+        _search.PlaceholderText = yt ? "Search YouTube Music (Enter)" : rad ? RadioPlaceholder : "Search in this list (? for commands)";
+        _searchTimer.Interval = yt || rad ? 700 : 300;
+        if (IsOnline(key.Kind)) YtLoad(key);
+        if (key.Kind is not (ViewKind.Search or ViewKind.YtSearch or ViewKind.RadioSearch)) { App.S.LibView = key.Kind.ToString(); App.S.LibViewArg = key.Arg; }
         Rebuild();
         EnsureSideVisible();
     }
@@ -639,21 +817,58 @@ public sealed class LibraryWindow : SkinForm
     {
         var text = _search.Text.Trim();
         if (_key.Kind == ViewKind.YtSearch) { if (text.Length > 0) YtSearch(text); return; }
-        if (text == "?") { ShowSearchHelp(); return; }
-        if (text.Length == 0)
+        if (_key.Kind == ViewKind.RadioSearch && !text.EndsWith('?')) { if (text.Length > 0) RadioSearch(text); return; }
+        if (text.EndsWith('?'))
         {
-            if (_key.Kind == ViewKind.Search) GoBack();
+            // "?" typed: the commands, as a menu (Soranix's)
+            _search.Text = text[..^1];
+            _search.SelectionStart = _search.Text.Length;
+            ShowSearchHelp();
             return;
         }
-        if (_key.Kind == ViewKind.Search) { _key = new ViewKey(ViewKind.Search, text); Rebuild(); }
-        else Navigate(new ViewKey(ViewKind.Search, text));
+        if (text == _filter) return;
+        _filter = text;
+        Rebuild();
     }
 
-    void ShowSearchHelp() =>
-        MessageBox.Show(this, SearchCommands.Help, "Search commands", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    /// <summary>The search commands as a menu: a click puts one in the search box, ready for its value.</summary>
+    void ShowSearchHelp()
+    {
+        var m = new ContextMenuStrip();
+        void Put(string cmd, int back)
+        {
+            var t = _search.Text.TrimEnd();
+            _search.Text = (t.Length > 0 ? t + " " : "") + cmd;
+            _search.Focus();
+            _search.SelectionStart = _search.Text.Length - back;
+        }
+        if (_key.Kind == ViewKind.RadioSearch)
+        {
+            m.Items.Add(new ToolStripMenuItem("Words find radio stations (Enter)") { Enabled = false });
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add(Mi("By name   e.g. Radio Paradise", () => SetRadioBy("name"), check: _radioBy == "name"));
+            m.Items.Add(Mi("By genre   e.g. jazz, lofi, rock", () => SetRadioBy("tag"), check: _radioBy == "tag"));
+            m.Items.Add(Mi("By country   e.g. Brazil, Germany, UK", () => SetRadioBy("country"), check: _radioBy == "country"));
+            Show(m, PointToScreen(new Point(_searchRect.X, _searchRect.Bottom)));
+            return;
+        }
+        m.Items.Add(new ToolStripMenuItem(_key.Kind == ViewKind.YtSearch ? "Words find songs on YouTube Music (Enter)" : "Words find songs in this list (all of them must appear)") { Enabled = false });
+        m.Items.Add(new ToolStripSeparator());
+        m.Items.Add(Mi("artist:\"Name\"   songs by that artist", () => Put("artist:\"\"", 1)));
+        m.Items.Add(Mi("album:\"Name\"   songs on that album", () => Put("album:\"\"", 1)));
+        m.Items.Add(Mi("track:\"Name\"   songs with that title (song: or title: too)", () => Put("track:\"\"", 1)));
+        m.Items.Add(Mi("year:1994   songs of that year", () => Put("year:", 0)));
+        m.Items.Add(Mi("year:1990-1999   songs of those years", () => Put("year:1990-1999", 0)));
+        if (_search.Text.Length > 0)
+        {
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add(Mi("Clear the search", () => { _search.Text = ""; _filter = ""; Rebuild(); }, "Esc"));
+        }
+        Show(m, PointToScreen(new Point(_searchRect.X, _searchRect.Bottom)));
+    }
 
     bool IsSongList => _view?.Songs != null;
-    bool IsLibraryList => IsSongList && _key.Kind is not (ViewKind.Queue or ViewKind.Playlist) && !IsYt(_key.Kind);
+    bool IsLibraryList => IsSongList && _key.Kind is not (ViewKind.Queue or ViewKind.Playlist) && !IsOnline(_key.Kind);
 
     List<int> SelRows() => _sel.OrderBy(i => i).ToList();
 
@@ -677,7 +892,7 @@ public sealed class LibraryWindow : SkinForm
     {
         if (_view == null || i < 0 || i >= _view.Count) return;
         if (_view.Groups != null) Navigate(_view.Groups[i].Open);
-        else if (_key.Kind == ViewKind.Queue) App.PlayIndex(i);
+        else if (_key.Kind == ViewKind.Queue) App.PlayIndex(Orig(i));
         else App.PlayTracks(_view.Songs!, i);
     }
 
@@ -698,14 +913,17 @@ public sealed class LibraryWindow : SkinForm
         switch (_key.Kind)
         {
             case ViewKind.Queue:
-                App.RemoveFromQueue(rows);
+                App.RemoveFromQueue(rows.Select(Orig).ToList());
                 break;
             case ViewKind.Playlist:
-                MyPlaylists.RemoveAt(_key.Arg, rows);
+                MyPlaylists.RemoveAt(_key.Arg, rows.Select(Orig).ToList());
                 break;
             case ViewKind.YtPlaylist or ViewKind.YtLiked:
                 YtRemove(TracksOf(rows));
                 return;
+            case ViewKind.RadioFavs:
+                RadioFav(TracksOf(rows), add: false);
+                break;
             default:
                 if (!IsLibraryList) return;
                 var t = TracksOf(rows);
@@ -786,7 +1004,7 @@ public sealed class LibraryWindow : SkinForm
 
     string NumText(Track t, int i)
     {
-        bool playing = _key.Kind == ViewKind.Queue ? i == App.Pl.Current
+        bool playing = _key.Kind == ViewKind.Queue ? Orig(i) == App.Pl.Current
             : App.Pl.CurrentItem?.Path is { } p && string.Equals(t.Path, p, StringComparison.OrdinalIgnoreCase);
         string num = _key.Kind == ViewKind.Album && t.TrackNo > 0 ? t.TrackNo.ToString() : (i + 1).ToString();
         return playing ? "▶ " + num : num;
@@ -827,11 +1045,37 @@ public sealed class LibraryWindow : SkinForm
         int hh = 5 * u + 16 * u + 5 * u + 20 * u + 4 * u + 20 * u + 6 * u;
         _treeHead = new Rectangle(_treeCol.X, _treeCol.Y, _treeCol.Width, hh);
         int bx = _treeHead.X + 5 * u, bw = _treeHead.Width - 10 * u;
-        _buttons.Add((new Rectangle(_treeHead.Right - 5 * u - 24 * u, _treeHead.Y + 4 * u, 24 * u, 18 * u), "rescan", "⟳"));
         int chipY = _treeHead.Y + 5 * u + 16 * u + 5 * u;
         int half = (bw - 4 * u) / 2;
-        _buttons.Add((new Rectangle(bx, chipY, half, 20 * u), "addfolder", "Add folder"));
-        _buttons.Add((new Rectangle(bx + half + 4 * u, chipY, bw - half - 4 * u, 20 * u), "openfiles", "Open file(s)"));
+        if (RadioBox)
+        {
+            // Radio's box: tune in, search, favorites
+            _buttons.Add((new Rectangle(_treeHead.Right - 5 * u - 24 * u, _treeHead.Y + 4 * u, 24 * u, 18 * u), "radrefresh", "⟳"));
+            _buttons.Add((new Rectangle(bx, chipY, half, 20 * u), "radsearch", "Search stations"));
+            _buttons.Add((new Rectangle(bx + half + 4 * u, chipY, bw - half - 4 * u, 20 * u), "radfavs", "Favorites"));
+        }
+        else if (YtBox)
+        {
+            // YouTube Music's box (its view is open, or its song plays): its own buttons
+            _buttons.Add((new Rectangle(_treeHead.Right - 5 * u - 24 * u, _treeHead.Y + 4 * u, 24 * u, 18 * u), "ytrefresh", "⟳"));
+            if (YtAccount.SignedIn)
+            {
+                _buttons.Add((new Rectangle(bx, chipY, half, 20 * u), "ytnewpl", "New playlist"));
+                _buttons.Add((new Rectangle(bx + half + 4 * u, chipY, bw - half - 4 * u, 20 * u), "ytshuf", "Shuffle all"));
+                _buttons.Add((new Rectangle(_treeHead.Right - 5 * u - 24 * u - 4 * u - 70 * u, _treeHead.Y + 4 * u, 70 * u, 18 * u), "ytacct", "Account ▾"));
+            }
+            else
+            {
+                _buttons.Add((new Rectangle(bx, chipY, half, 20 * u), "ytin", "Sign in"));
+                _buttons.Add((new Rectangle(bx + half + 4 * u, chipY, bw - half - 4 * u, 20 * u), "ytdisc", "Discover"));
+            }
+        }
+        else
+        {
+            _buttons.Add((new Rectangle(_treeHead.Right - 5 * u - 24 * u, _treeHead.Y + 4 * u, 24 * u, 18 * u), "rescan", "⟳"));
+            _buttons.Add((new Rectangle(bx, chipY, half, 20 * u), "addfolder", "Add folder"));
+            _buttons.Add((new Rectangle(bx + half + 4 * u, chipY, bw - half - 4 * u, 20 * u), "openfiles", "Open file(s)"));
+        }
         _buttons.Add((new Rectangle(bx, chipY + 24 * u, bw, 20 * u), "sort", "Sort"));
         int ty = _treeHead.Bottom + pad;
         _sideList = new Rectangle(_treeCol.X, ty, _treeCol.Width - 12 * u, _treeCol.Bottom - ty);
@@ -853,11 +1097,49 @@ public sealed class LibraryWindow : SkinForm
             }
             sx += 2 * u;
         }
-        _searchRect = new Rectangle(sx, c.Y + pad, c.Right - pad - 26 * u - sx, 22 * u);
+        else if (_key.Kind == ViewKind.RadioSearch)
+        {
+            // stations by name, genre or country
+            foreach (var (id, label, w) in new[] { ("rad:name", "Name", 44), ("rad:tag", "Genre", 46), ("rad:country", "Country", 56) })
+            {
+                _buttons.Add((new Rectangle(sx, c.Y + pad, w * u, 22 * u), id, label));
+                sx += w * u + 2 * u;
+            }
+            sx += 2 * u;
+        }
+        _buttons.Add((new Rectangle(c.Right - pad - 22 * u - 4 * u - 60 * u, c.Y + pad, 60 * u, 22 * u), "search", "Search"));
+        _searchRect = new Rectangle(sx, c.Y + pad, c.Right - pad - 26 * u - 64 * u - sx, 22 * u);
         int th = _search.PreferredHeight;
         _search.Bounds = new Rectangle(_searchRect.X + 6 * u, _searchRect.Y + (_searchRect.Height - th) / 2, _searchRect.Width - 12 * u, th);
         _titleRect = new Rectangle(rx, _searchRect.Bottom + pad, rw - 100 * u, 40 * u);
         _buttons.Add((new Rectangle(c.Right - pad - 96 * u, _titleRect.Y + 10 * u, 96 * u, 20 * u), "np", "Now Playing"));
+        if (DiscoverSection is { } cur && _ytHome is { } home)
+        {
+            // the home page's sections, right to left from Now Playing; what doesn't fit goes under "▾"
+            EnsureFonts();
+            int right = c.Right - pad - 96 * u - 2 * u - 28 * u, minLeft = rx + 40 * u + 8 * u;   // (the title may give way: the tree says Discover)
+            int more = 22 * u;
+            right -= more;
+            _buttons.Add((new Rectangle(right, _titleRect.Y + 10 * u, more, 20 * u), "discmore", "▾"));
+            int x2 = right - 2 * u;
+            var widths = home.Select(h => TextRenderer.MeasureText(h.Title, _smallBold).Width + 14 * u).ToList();
+            // as many as fit, in their order, the chosen one always among them
+            var show = new List<int>();
+            int used = 0;
+            int curIdx = Math.Max(0, home.FindIndex(h => h.Title == cur));
+            foreach (int i in new[] { curIdx }.Concat(Enumerable.Range(0, home.Count).Where(i => i != curIdx)))
+            {
+                if (x2 - used - widths[i] < minLeft) continue;
+                show.Add(i); used += widths[i] + 2 * u;
+            }
+            int bx3 = x2 - used + 2 * u;
+            foreach (int i in show.OrderBy(i => i))
+            {
+                _buttons.Add((new Rectangle(bx3, _titleRect.Y + 10 * u, widths[i], 20 * u), "sec:" + home[i].Title, home[i].Title));
+                bx3 += widths[i] + 2 * u;
+            }
+            _titleRect.Width = Math.Max(0, x2 - used - rx - 4 * u) + 28 * u;   // (the download icon takes its 28 below)
+        }
         if (ytView)
         {
             // Soranix's download icon, just left of Now Playing
@@ -1039,7 +1321,7 @@ public sealed class LibraryWindow : SkinForm
 
     string SortLabel() => (_key.Kind is ViewKind.Queue or ViewKind.Playlist ? "List order"
         : _key.Kind == ViewKind.YtSearch && _sort == SortBy.Default ? "Best match"
-        : IsYt(_key.Kind) && _sort == SortBy.Default ? "List order" : _sort switch
+        : IsOnline(_key.Kind) && _sort == SortBy.Default ? "List order" : _sort switch
     {
         SortBy.Default => "Artist & album",
         SortBy.Number => "Track number",
@@ -1066,7 +1348,9 @@ public sealed class LibraryWindow : SkinForm
 
         // ---- sidebar header
         g.FillRectangle(black, _treeHead);
-        TextRenderer.DrawText(g, "Local player", _bold, new Rectangle(_treeHead.X + 5 * s, _treeHead.Y + 5 * s, _treeHead.Width - 40 * s, 16 * s), Green, Flags);
+        if (RadioBox) TextRenderer.DrawText(g, "Radio", _bold, new Rectangle(_treeHead.X + 5 * s, _treeHead.Y + 5 * s, _treeHead.Width - 40 * s, 16 * s), C("#2ee6a8"), Flags);
+        else if (YtBox) TextRenderer.DrawText(g, "YouTube Music", _bold, new Rectangle(_treeHead.X + 5 * s, _treeHead.Y + 5 * s, _treeHead.Width - (YtAccount.SignedIn ? 110 : 40) * s, 16 * s), C("#ff4b4b"), Flags);
+        else TextRenderer.DrawText(g, "Local player", _bold, new Rectangle(_treeHead.X + 5 * s, _treeHead.Y + 5 * s, _treeHead.Width - 40 * s, 16 * s), Green, Flags);
 
         // ---- tree
         g.FillRectangle(black, _sideList.X, _sideList.Y, _sideList.Width + _sideScroll.Width, _sideList.Height);
@@ -1094,7 +1378,9 @@ public sealed class LibraryWindow : SkinForm
                 }
                 case TK.Space: break;
                 case TK.Group:
-                    TextRenderer.DrawText(g, it.Text, _bold, new Rectangle(x, row.Y, row.Right - x - 2 * s, row.Height), Green, Flags);
+                    if (sel) g.FillRectangle(selBg, row);
+                    else if (it.Key != null && i == _sideHover) g.FillRectangle(hover, row);
+                    TextRenderer.DrawText(g, it.Text, _bold, new Rectangle(x, row.Y, row.Right - x - 2 * s, row.Height), sel ? Color.White : Green, Flags);
                     break;
                 default:
                 {
@@ -1171,7 +1457,7 @@ public sealed class LibraryWindow : SkinForm
             if (_view.Songs is { } songs)
             {
                 t = songs[i];
-                playing = _key.Kind == ViewKind.Queue ? i == App.Pl.Current : current != null && string.Equals(t.Path, current, StringComparison.OrdinalIgnoreCase);
+                playing = _key.Kind == ViewKind.Queue ? Orig(i) == App.Pl.Current : current != null && string.Equals(t.Path, current, StringComparison.OrdinalIgnoreCase);
             }
             else gr = _view.Groups![i];
             var color = sel || playing ? Color.White : Green;
@@ -1196,6 +1482,11 @@ public sealed class LibraryWindow : SkinForm
         {
             string msg = App.S.LibraryFolders.Count == 0 && IsLibraryList ? "Add a music folder to see your songs here."
                 : App.Library.Scanning && IsLibraryList ? "Looking for your music..."
+                : _key.Kind == ViewKind.RadioFavs ? "No favorite stations yet: right-click a station → Add to favorite stations."
+                : IsRadio(_key.Kind) ? (_ytBusy.Contains(DataKey(_key)) ? "Looking for stations..."
+                    : _ytError.TryGetValue(DataKey(_key), out var rerr) ? "Could not reach Radio Browser: " + rerr + "  (F5 tries again)"
+                    : _key.Kind == ViewKind.RadioSearch && _key.Arg.Length == 0 ? "Type a station name, a genre or a country in the search box above and press Enter."
+                    : "No stations found.")
                 : IsYt(_key.Kind) ? (_ytBusy.Contains(DataKey(_key)) ? (_key.Kind == ViewKind.YtSearch ? "Searching YouTube Music..." : "Getting it from YouTube Music...")
                     : _ytError.TryGetValue(DataKey(_key), out var err) ? "Could not reach YouTube Music: " + err + "  (F5 tries again)"
                     : _key.Kind == ViewKind.YtSearch && _key.Arg.Length == 0 ? "Type what to look for in the search box above and press Enter."
@@ -1232,8 +1523,14 @@ public sealed class LibraryWindow : SkinForm
                 "sort" => "Sort: " + SortLabel() + " ▾",
                 _ => text,
             };
-            if (id == "ytdl") { IconButtons.Download(g, r, _pressed == id, _hoverBtn == id, _view.Songs is { Count: > 0 }, Lighter(App.Skin.Gen.HeadBg, 1.6)); continue; }
-            DrawButton(g, r, label, _pressed == id || id == "yt:" + _ytFilter, font: id is "rescan" ? _bold : null);
+            if (id == "ytdl")
+            {
+                DrawButton(g, r, "", _pressed == id);
+                IconButtons.DownloadGlyph(g, r, _pressed == id, _view.Songs is { Count: > 0 } ? Color.White : Color.FromArgb(0x80, 0x80, 0x90));
+                continue;
+            }
+            bool on = id == "yt:" + _ytFilter || id == "sec:" + DiscoverSection || id == "rad:" + _radioBy;
+            DrawButton(g, r, label, _pressed == id || on, font: id is "rescan" or "ytrefresh" ? _bold : null);
         }
 
         // ---- status: a message, scan progress, or the count
@@ -1376,7 +1673,7 @@ public sealed class LibraryWindow : SkinForm
 
         // hover in the tree; the right cursor for each place
         int hov = _drag == Drag.None && _sideList.Contains(p) ? SideAt(p) : -1;
-        if (hov >= 0 && _side[hov].Kind is TK.Group or TK.Root or TK.Space) hov = -1;
+        if (hov >= 0 && (_side[hov].Kind is TK.Root or TK.Space || _side[hov].Kind == TK.Group && _side[hov].Key == null)) hov = -1;
         if (hov != _sideHover) { _sideHover = hov; Invalidate(); }
         Cursor = _drag is Drag.Split or Drag.ColResize || _split.Contains(p) || (_gridHeader.Contains(p) && ColEdgeAt(p.X) >= 0) ? Cursors.VSplit
             : Cursors.Default;
@@ -1434,6 +1731,23 @@ public sealed class LibraryWindow : SkinForm
                 break;
             case "sort": ShowSortMenu(PointToScreen(new Point(btn.X, btn.Bottom))); break;
             case "help": ShowSearchHelp(); break;
+            case "discmore": ShowDiscoverMore(PointToScreen(new Point(btn.X, btn.Bottom))); break;
+            case "ytrefresh": YtRefreshPlaylists(); YtLoadArtists(); if (IsYt(_key.Kind)) YtLoad(_key, refresh: true); Flash("Getting your YouTube Music again..."); break;
+            case "ytnewpl": YtNewPlaylist(); break;
+            case "radrefresh":
+                if (IsRadio(_key.Kind)) { YtLoad(_key, refresh: true); Flash("Getting the stations again..."); }
+                break;
+            case "radsearch": OpenRadioSearch(); break;
+            case "radfavs": Navigate(new ViewKey(ViewKind.RadioFavs)); break;
+            case "rad:name": SetRadioBy("name"); break;
+            case "rad:tag": SetRadioBy("tag"); break;
+            case "rad:country": SetRadioBy("country"); break;
+            case "ytshuf": ShuffleMix.PlayAllYouTube(App); break;
+            case "ytin": YtSignIn(); break;
+            case "ytacct": ShowYtAccountMenu(PointToScreen(new Point(btn.X, btn.Bottom))); break;
+            case "ytdisc": Navigate(new ViewKey(ViewKind.YtDiscover)); break;
+            case var sec when sec.StartsWith("sec:"): Navigate(new ViewKey(ViewKind.YtDiscover, sec[4..]), push: false); break;
+            case "search": _searchTimer.Stop(); DoSearch(); if (_search.Text.Length == 0) { _search.Focus(); } break;
             case "np": App.ToggleNowPlaying(); break;
             case "yt:all": SetYtFilter("all"); break;
             case "yt:songs": SetYtFilter("songs"); break;
@@ -1506,7 +1820,8 @@ public sealed class LibraryWindow : SkinForm
         switch (it.Kind)
         {
             case TK.Root: ToggleFold(it.Root!); return;
-            case TK.Group or TK.Space: return;
+            case TK.Space: return;
+            case TK.Group when it.Key == null: return;
             case TK.Action:
                 if (it.Action == "addfolder") App.AddLibraryFolderDialog(this);
                 else if (it.Action == "newpl") App.NewPlaylistWith(Array.Empty<Track>(), this);
@@ -1522,6 +1837,7 @@ public sealed class LibraryWindow : SkinForm
             if (arrowClick || it.Key == null) return;
         }
         if (it.Key is { Kind: ViewKind.YtSearch }) { OpenYtSearch(); return; }
+        if (it.Key is { Kind: ViewKind.RadioSearch }) { OpenRadioSearch(); return; }
         if (it.Key is { } k)
         {
             Navigate(k);
@@ -1642,7 +1958,7 @@ public sealed class LibraryWindow : SkinForm
                 case Keys.A when e.Alt: GoArtist(Selected().FirstOrDefault()); break;
                 case Keys.A when !e.Control && !e.Shift && IsSongList: GoAlbum(Selected().FirstOrDefault()); break;
                 case Keys.F when e.Control: _search.Focus(); _search.SelectAll(); break;
-                case Keys.F5: if (IsYt(_key.Kind)) YtLoad(_key, refresh: true); else App.RescanLibrary(); break;
+                case Keys.F5: if (IsOnline(_key.Kind)) YtLoad(_key, refresh: true); else App.RescanLibrary(); break;
                 default: handled = false; break;
             }
         }
@@ -1787,7 +2103,7 @@ public sealed class LibraryWindow : SkinForm
                 var name = _key.Arg;
                 var rows = SelRows();
                 items.Add(Mi("Remove from this playlist", RemoveSelected, "Del", any));
-                if (rows.Count == 1)
+                if (rows.Count == 1 && _rowMap == null)
                 {
                     int r0 = rows[0];
                     items.Add(Mi("Move up", () => { MyPlaylists.Move(name, r0, r0 - 1); SelectOnly(r0 - 1); }, enabled: r0 > 0));
@@ -1811,6 +2127,16 @@ public sealed class LibraryWindow : SkinForm
                 }
                 items.Add(Mi(yts.Count > 1 ? $"Download {yts.Count:N0} as MP3" : "Download as MP3", () => YtDownloadTracks(yts)));
                 if (yts.Count == 1) items.Add(Mi("Open on YouTube Music", () => App.OpenUrl(YtMusic.UrlOf(YtMusic.IdOf(yts[0].Path)!))));
+            }
+            var stations = tracks.Where(t => RadioBrowser.IsStation(t.Path)).ToList();
+            if (stations.Count > 0)
+            {
+                items.Add(new ToolStripSeparator());
+                bool allFavSt = stations.All(IsFavStation);
+                items.Add(Mi(allFavSt ? "Remove from favorite stations" : "Add to favorite stations", () => RadioFav(stations, !allFavSt), _key.Kind == ViewKind.RadioFavs ? "Del" : ""));
+                if (stations.Count == 1 && RadioBrowser.Find(stations[0].Path) is { Homepage.Length: > 0 } st)
+                    items.Add(Mi("Open the station's website", () => App.OpenUrl(st.Homepage)));
+                if (stations.Count == 1) items.Add(Mi("Copy the stream address", () => { App.CopyText(stations[0].Path); Flash("Copied"); }));
             }
             if (one != null && !SingleInstance.IsUrl(one.Path)) items.Add(Mi("Show in folder", () => App.ShowInFolder(one.Path)));
             items.Add(new ToolStripSeparator());
@@ -1922,6 +2248,10 @@ public sealed class LibraryWindow : SkinForm
         }
         else if (it.Action == "ytplaylists")
         {
+            m.Items.Add(Mi("Open (all their songs)", () => Navigate(new ViewKey(ViewKind.YtAllPlaylists))));
+            m.Items.Add(Mi("Play all", () => YtPlayAllPlaylists(false)));
+            m.Items.Add(Mi("Shuffle play all", () => YtPlayAllPlaylists(true)));
+            m.Items.Add(new ToolStripSeparator());
             m.Items.Add(Mi("New playlist...", YtNewPlaylist));
             m.Items.Add(new ToolStripMenuItem("Show hidden", null, (_, _) => { App.S.YtShowHidden = !App.S.YtShowHidden; BuildSide(); Invalidate(); }) { Checked = App.S.YtShowHidden });
             m.Items.Add(Mi("Get the list again", YtRefreshPlaylists));

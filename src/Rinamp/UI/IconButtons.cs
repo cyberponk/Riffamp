@@ -3,34 +3,14 @@ using System.Drawing.Drawing2D;
 namespace Rinamp.UI;
 
 /// <summary>
-/// Soranix's small icon buttons: a black square with a green glyph (white while hovered), a 1-pixel
-/// light edge below and right, pressed in when held. Download is "⤓" (an arrow onto a bar);
-/// YouTube is the red play badge.
+/// The glyphs of the small icon buttons (drawn on the window's own button face): Download is
+/// Soranix's "⤓" (an arrow onto a bar); YouTube is the red play badge.
 /// </summary>
 static class IconButtons
 {
-    static readonly Color Green = Color.FromArgb(0x00, 0xe0, 0x00);
-
-    static void Frame(Graphics g, Rectangle r, bool pressed, Color hi)
+    /// <summary>The "⤓" glyph alone, in <paramref name="c"/> (drawn on a window's own button).</summary>
+    public static void DownloadGlyph(Graphics g, Rectangle r, bool pressed, Color c)
     {
-        g.FillRectangle(Brushes.Black, r);
-        using var p = new Pen(pressed ? Color.FromArgb(0x33, 0x33, 0x33) : hi);
-        if (pressed)
-        {
-            g.DrawLine(p, r.X, r.Y, r.Right - 1, r.Y);
-            g.DrawLine(p, r.X, r.Y, r.X, r.Bottom - 1);
-        }
-        else
-        {
-            g.DrawLine(p, r.X + 1, r.Bottom - 1, r.Right - 1, r.Bottom - 1);
-            g.DrawLine(p, r.Right - 1, r.Y + 1, r.Right - 1, r.Bottom - 1);
-        }
-    }
-
-    public static void Download(Graphics g, Rectangle r, bool pressed, bool hover, bool enabled, Color hi)
-    {
-        Frame(g, r, pressed, hi);
-        var c = !enabled ? Color.FromArgb(0x30, 0x60, 0x30) : hover ? Color.White : Green;
         int off = pressed ? 1 : 0;
         float cx = r.X + r.Width / 2f + off - 0.5f, k = Math.Min(r.Width, r.Height) / 18f;
         float top = r.Y + 4 * k + off, tip = r.Y + 11.5f * k + off, bar = r.Y + 13.5f * k + off;
@@ -46,9 +26,9 @@ static class IconButtons
         g.SmoothingMode = sm;
     }
 
-    public static void YouTube(Graphics g, Rectangle r, bool pressed, bool hover, Color hi)
+    /// <summary>YouTube's red play badge alone (drawn on a window's own button).</summary>
+    public static void YouTubeGlyph(Graphics g, Rectangle r, bool pressed, bool hover)
     {
-        Frame(g, r, pressed, hi);
         int off = pressed ? 1 : 0;
         float k = Math.Min(r.Width, r.Height) / 18f;
         float w = 12.5f * k, h = 9f * k;

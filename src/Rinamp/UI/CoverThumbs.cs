@@ -30,6 +30,7 @@ public static class CoverThumbs
 
     public static string KeyOf(Track t) =>
         YtMusic.IdOf(t.Path) is { } id ? "yt:" + id
+        : Core.Radio.RadioBrowser.Find(t.Path) is { Favicon.Length: > 0 } st ? "rad:" + st.Favicon
         : SingleInstance.IsUrl(t.Path) ? ""
         : (t.Dir + "|" + t.Album).ToLowerInvariant();
 

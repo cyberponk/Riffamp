@@ -77,10 +77,10 @@ public sealed class AudioEngine : IDisposable
     }
 
     /// <summary>Opens a file (call on the UI thread: end-of-song events come back to it).</summary>
-    public void Open(string path)
+    public void Open(string path, WaveStream? opened = null)
     {
         Close();
-        var reader = CreateReader(path);
+        var reader = opened ?? CreateReader(path);
         try
         {
             ISampleProvider sp = reader as ISampleProvider ?? reader.ToSampleProvider();
@@ -112,6 +112,9 @@ public sealed class AudioEngine : IDisposable
             throw;
         }
     }
+
+    /// <summary>Opens a song's reader (on any thread: an internet station can take seconds to answer), for <see cref="Open"/>.</summary>
+    public static WaveStream OpenReader(string path) => CreateReader(path);
 
     static WaveStream CreateReader(string path)
     {

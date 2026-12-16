@@ -85,6 +85,8 @@ public sealed class App : IDisposable
         Main = new MainWindow(this);
         EqWin = new EqWindow(this);
         Core.YouTube.YtAccount.Load();
+        Core.Radio.RadioBrowser.Remember(S.RadioFavs);
+        Core.YouTube.YtMusic.Diag = m => LogError("youtube: " + m);   // (pages of subscribed artists: for problems seen only signed in)
         LibWin = new LibraryWindow(this);
         NpWin = new NowPlayingWindow(this);
         VideoWin = new VideoWindow(this);
@@ -288,6 +290,23 @@ public sealed class App : IDisposable
                 });
             }, TaskScheduler.Default);
         }
+        else if (it.IsUrl)
+        {
+            // an internet station answers in a second or several: opened on the side, then played
+            Engine.Close();
+            ShowNote(Core.Radio.RadioBrowser.IsStation(it.Path) ? "Tuning in..." : "Connecting...", 20000);
+            if (countPlay) { Core.Radio.RadioBrowser.CountClick(it.Path); _reconnects = 0; }
+            Task.Run(() => Core.Audio.AudioEngine.OpenReader(it.Path)).ContinueWith(t =>
+            {
+                if (Main.IsDisposed) { if (!t.IsFaulted) t.Result.Dispose(); return; }
+                Main.BeginInvoke(() =>
+                {
+                    if (seq != _playSeq) { if (!t.IsFaulted) t.Result.Dispose(); return; }
+                    if (t.IsFaulted) PlayFailed(it, t.Exception!.GetBaseException());
+                    else { ShowNote("", 1); StartPlaying(it, it.Path, null, i, t.Result); }
+                });
+            }, TaskScheduler.Default);
+        }
         else StartPlaying(it, it.Path, startAt, i);
         if (countPlay) Library.MarkPlayed(it.Path);
         UpdateTrayText();
@@ -296,11 +315,12 @@ public sealed class App : IDisposable
         KickTimer();
     }
 
-    void StartPlaying(PlaylistItem it, string file, TimeSpan? startAt, int index)
+    void StartPlaying(PlaylistItem it, string file, TimeSpan? startAt, int index, NAudio.Wave.WaveStream? opened = null)
     {
         try
         {
-            Engine.Open(file);
+            Engine.Open(file, opened);
+            _streamStarted = Environment.TickCount64;
             if (startAt is { } at && at > TimeSpan.Zero) Engine.Seek(at);
             Engine.Play();
             _failStreak = 0;
@@ -329,8 +349,27 @@ public sealed class App : IDisposable
             });
         }, TaskScheduler.Default);
 
+    // ---- a station that drops after playing a while is tuned in again (Soranix: after 10 s of play)
+    long _streamStarted;
+    int _reconnects;
+
+    bool Reconnect()
+    {
+        if (Pl.CurrentItem is not { IsUrl: true } cur || Core.YouTube.YtMusic.IsYouTube(cur.Path)) return false;
+        bool playedAWhile = _streamStarted != 0 && Environment.TickCount64 - _streamStarted >= 10_000;
+        if (playedAWhile) _reconnects = 0;
+        else if (_reconnects == 0) return false;           // it never really played: not a drop
+        if (++_reconnects > 5) { _reconnects = 0; return false; }
+        _streamStarted = 0;
+        ShowNote("Station dropped: tuning in again...", 8000);
+        int i = Pl.Current;
+        Main.BeginInvoke(async () => { await Task.Delay(Math.Min(_reconnects, 3) * 1000); if (Pl.Current == i) PlayIndex(i, countPlay: false); });
+        return true;
+    }
+
     void PlayFailed(PlaylistItem it, Exception ex)
     {
+        if (it == Pl.CurrentItem && Reconnect()) return;
         Engine.Close();
         LogError($"can't play {it.Path}: {ex}");
         ShowError($"Can't play {(it.IsUrl ? it.Display : Path.GetFileName(it.Path))}: {ex.Message}");
@@ -365,6 +404,7 @@ public sealed class App : IDisposable
             LibWin.Invalidate();
             return;
         }
+        if (Reconnect()) return;
         int next = Pl.NextIndex(S.Shuffle, S.Repeat);
         if (next >= 0) PlayIndex(next);
         else { Engine.Close(); Main.Invalidate(); LibWin.Invalidate(); }
@@ -1427,7 +1467,21 @@ public sealed class App : IDisposable
         Save(LibWin, "library.png");
         if (Environment.GetEnvironmentVariable("RINAMP_RENDER_YT") is { Length: > 0 } ytq)
         {
-            if (ytq == "discover") LibWin.ShowYtDiscover(Task.Run(() => Core.YouTube.YtMusic.Discover(CancellationToken.None)).Result);
+            if (ytq.StartsWith("radio:"))
+            {
+                // radio:<shelf id>
+                _ = LibWin.Handle;
+                LibWin.ShowView(new ViewKey(ViewKind.RadioShelf, ytq[6..]));
+                var until = DateTime.UtcNow.AddSeconds(60);
+                while (LibWin.YtLoading && DateTime.UtcNow < until) { Application.DoEvents(); Thread.Sleep(50); }
+            }
+            else if (ytq == "discover")
+            {
+                _ = LibWin.Handle;   // (answers come back through it)
+                LibWin.ShowView(new ViewKey(ViewKind.YtDiscover));
+                var until = DateTime.UtcNow.AddSeconds(60);
+                while (LibWin.YtLoading && DateTime.UtcNow < until) { Application.DoEvents(); Thread.Sleep(50); }
+            }
             else LibWin.ShowYtResults(ytq, Task.Run(() => Core.YouTube.YtMusic.SearchSongs(ytq, CancellationToken.None)).Result);
             WithCovers(LibWin, "library-yt.png");
         }
