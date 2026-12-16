@@ -16,6 +16,13 @@ static class Program
             return 0;
         }
 
+        // Debug helper: scan folders into a library file and report timings (Rinamp --scan <library.dat> <folder>...)
+        if (args.Length >= 3 && args[0] == "--scan")
+        {
+            ScanTest(args[1], args[2..]);
+            return 0;
+        }
+
         using var mutex = new Mutex(true, "Rinamp.SingleInstance.v1", out bool first);
         if (!first)
         {
@@ -30,6 +37,27 @@ static class Program
             Application.Run(app.Main);
         }
         return 0;
+    }
+
+    static void ScanTest(string file, string[] roots)
+    {
+        var log = new StreamWriter(file + ".log") { AutoFlush = true };
+        var lib = new Core.Library.MusicLibrary(file);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        lib.Load();
+        log.WriteLine($"load: {lib.Tracks.Count} songs in {lib.LoadTime.TotalMilliseconds:N0} ms");
+        lib.Progress += s => { if (s.Finished) log.WriteLine($"{s.Phase} {s.Done}/{s.Total}"); };
+        sw.Restart();
+        lib.ScanAsync(roots).GetAwaiter().GetResult();
+        log.WriteLine($"scan: {lib.Tracks.Count} songs in {sw.Elapsed.TotalSeconds:N1} s, file {new FileInfo(file).Length / 1024} KB");
+        GC.Collect();
+        log.WriteLine($"managed heap after load+scan: {GC.GetTotalMemory(true) / 1024 / 1024} MB");
+        var lib2 = new Core.Library.MusicLibrary(file);
+        lib2.Load();
+        log.WriteLine($"reload: {lib2.Tracks.Count} songs in {lib2.LoadTime.TotalMilliseconds:N0} ms");
+        foreach (var t in lib2.Tracks.Where(t => t.Album.Length > 0).Take(5))
+            log.WriteLine($"  {t.Display} | {t.Album} | {t.Year} | {t.Duration:m\\:ss} | {t.Bitrate} kbps | cover {t.HasCover}");
+        log.WriteLine($"no tags (title from file name): {lib2.Tracks.Count(t => t.Artist.Length == 0)}");
     }
 }
 

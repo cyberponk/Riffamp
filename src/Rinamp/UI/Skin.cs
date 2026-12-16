@@ -25,6 +25,9 @@ public sealed class Skin : IDisposable
     public Color PlSelectedBg { get; } = Color.FromArgb(0, 0, 198);
     public string PlFont { get; } = "Arial";
 
+    /// <summary>Colours of the general windows (library, Now Playing): genex.bmp, else the playlist's.</summary>
+    public GenColors Gen { get; private set; } = null!;
+
     Skin(string name, string? path, Dictionary<string, byte[]> files, Skin? fallback)
     {
         Name = name; Path = path; _fallback = fallback;
@@ -57,6 +60,15 @@ public sealed class Skin : IDisposable
             PlNormal = fallback.PlNormal; PlCurrent = fallback.PlCurrent;
             PlNormalBg = fallback.PlNormalBg; PlSelectedBg = fallback.PlSelectedBg; PlFont = fallback.PlFont;
         }
+
+        // genex.bmp keeps its colours as single pixels at fixed places (the same ones Winamp read)
+        if (_bmp.TryGetValue("genex", out var gx) && gx.Width > 76)
+        {
+            Color P(int x) => Color.FromArgb(255, gx.GetPixel(x, 0));
+            Gen = new GenColors(P(48), P(50), P(52), P(54), P(56), P(58), P(60), P(62), P(64), P(74), P(76));
+        }
+        else if (fallback?.Gen is { } fg && !_bmp.ContainsKey("main")) Gen = fg;
+        else Gen = new GenColors(PlNormalBg, PlNormal, PlNormalBg, PlNormal, PlNormal, PlNormal, PlSelectedBg, PlNormalBg, PlNormal, PlNormal, PlNormalBg);
     }
 
     public static Skin LoadDefault()
@@ -182,6 +194,10 @@ public sealed class Skin : IDisposable
         _bmp.Clear();
     }
 }
+
+/// <summary>The general windows' colours (genex.bmp).</summary>
+public sealed record GenColors(Color ItemBg, Color ItemFg, Color WinBg, Color ButtonText, Color WinText,
+    Color Divider, Color SelBg, Color HeadBg, Color HeadText, Color ScrollFg, Color ScrollBg);
 
 /// <summary>The skin's 5×6 pixel font (text.bmp).</summary>
 public static class SkinText
