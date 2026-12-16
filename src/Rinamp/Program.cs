@@ -23,8 +23,23 @@ static class Program
             return 0;
         }
 
+        // Debug helper: register the Explorer integration under a scratch key, check it, remove it (Rinamp --test-filetypes <log>)
+        if (args.Length >= 2 && args[0] == "--test-filetypes")
+        {
+            TestFileTypes(args[1]);
+            return 0;
+        }
+
+        // Debug helper: checks of the playback options without touching the user's settings (Rinamp --selftest <log> <song>)
+        if (args.Length >= 3 && args[0] == "--selftest")
+        {
+            ApplicationConfiguration.Initialize();
+            SelfTest(args[1], args[2]);
+            return 0;
+        }
+
         using var mutex = new Mutex(true, "Rinamp.SingleInstance.v1", out bool first);
-        if (!first)
+        if (!first && !Core.Settings.Load().AllowMultiple)
         {
             SingleInstance.Send(args);
             return 0;
@@ -33,10 +48,88 @@ static class Program
         ApplicationConfiguration.Initialize();
         using (var app = new App(args))
         {
-            SingleInstance.Listen(app.OnRemoteArgs);
+            if (first) SingleInstance.Listen(app.OnRemoteArgs);
             Application.Run(app.Main);
         }
         return 0;
+    }
+
+    static void SelfTest(string logFile, string song)
+    {
+        using var log = new StreamWriter(logFile) { AutoFlush = true };
+        void Check(string what, bool ok, string detail = "") => log.WriteLine($"{(ok ? "PASS" : "FAIL")} {what}{(detail.Length > 0 ? ": " + detail : "")}");
+        void Pump(int ms) { var end = Environment.TickCount64 + ms; while (Environment.TickCount64 < end) { Application.DoEvents(); Thread.Sleep(10); } }
+
+        var f = new Core.TitleFormat.Fields("Song", "", "Album", "", 2020, "", 7, @"C:\m\07 Song.mp3");
+        Check("format without artist drops the dash", Core.TitleFormat.Apply("[%artist% - ]%title%", f) == "Song", Core.TitleFormat.Apply("[%artist% - ]%title%", f));
+        Check("format fields", Core.TitleFormat.Apply("%tracknumber%. %title% (%album%, %year%)", f) == "07. Song (Album, 2020)", Core.TitleFormat.Apply("%tracknumber%. %title% (%album%, %year%)", f));
+        Check("empty format falls back to file name", Core.TitleFormat.Apply("[%artist%]", f) == "07 Song");
+
+        var rg = new Core.ReplayGain(-6, 0.5, -3, 0.9);
+        Check("RG off", rg.Factor(0, 0, 0, true) == 1f);
+        Check("RG track -6 dB", Math.Abs(rg.Factor(1, 0, 0, true) - 0.501f) < 0.01f, rg.Factor(1, 0, 0, true).ToString("0.000"));
+        Check("RG album -3 dB", Math.Abs(rg.Factor(2, 0, 0, true) - 0.708f) < 0.01f, rg.Factor(2, 0, 0, true).ToString("0.000"));
+        Check("RG no-clip limits +12 dB on peak 0.5 to 2.0", Math.Abs(rg.Factor(1, 0, 18, true) - 2f) < 0.01f, rg.Factor(1, 0, 18, true).ToString("0.000"));
+        var none = Core.ReplayGain.Read(song);
+        Check("RG untagged file uses the default", Math.Abs(none.Factor(1, -6, 0, true) - 0.501f) < 0.01f, $"track={none.Track}");
+
+        var devs = Core.Audio.AudioEngine.Devices();
+        Check("output devices listed", devs.Count >= 1, string.Join(" | ", devs.Select(d => $"{d.id}:{d.name}")));
+
+        using (var form = new Form { ShowInTaskbar = false, Opacity = 0 })
+        {
+            form.Show();
+            using var eng = new Core.Audio.AudioEngine { Volume = 0.05f, BufferMs = 300 };
+            eng.Open(song);
+            eng.Play();
+            Pump(400);
+            Check("playing", eng.State == Core.Audio.PlayState.Playing && eng.Position > TimeSpan.Zero, eng.Position.ToString());
+            eng.StartFade(500);
+            Pump(150);
+            Check("fading, not yet done", eng.Fading && !eng.FadeDone);
+            Pump(800);
+            Check("fade done after its length", eng.FadeDone);
+            eng.Stop();
+            Check("stop clears the fade", !eng.Fading && !eng.FadeDone && eng.State == Core.Audio.PlayState.Stopped);
+            eng.DeviceNumber = devs.Count > 1 ? devs[1].id : -1;
+            eng.BufferMs = 600;
+            eng.Open(song); eng.Play(); Pump(300);
+            Check("plays on device " + eng.DeviceNumber + " with a 600 ms buffer", eng.State == Core.Audio.PlayState.Playing && eng.Position > TimeSpan.Zero, eng.Position.ToString());
+            eng.Close();
+        }
+
+        using (var keys = new UI.GlobalKeys(_ => { }))
+        {
+            var failed = keys.Apply(media: true, ctrlAlt: true);
+            Check("global keys registered", failed.Count == 0, failed.Count == 0 ? "all 13" : "held elsewhere: " + string.Join(", ", failed));
+        }
+    }
+
+    static void TestFileTypes(string logFile)
+    {
+        using var log = new StreamWriter(logFile) { AutoFlush = true };
+        const string root = @"Software\RinampTest";
+        UI.FileTypes.ClassesRoot = root + @"\Classes";
+        var hk = Microsoft.Win32.Registry.CurrentUser;
+        try
+        {
+            log.WriteLine($"before: registered={UI.FileTypes.IsRegistered()}");
+            UI.FileTypes.Register(new[] { ".mp3", ".flac" });
+            log.WriteLine($"after register: registered={UI.FileTypes.IsRegistered()}");
+            void Dump(string path)
+            {
+                using var k = hk.OpenSubKey(path);
+                if (k == null) { log.WriteLine($"  {path}: (missing)"); return; }
+                foreach (var n in k.GetValueNames()) log.WriteLine($"  {path} [{(n.Length == 0 ? "(default)" : n)}] = {k.GetValue(n) switch { byte[] b => $"bytes[{b.Length}]", var v => v }}");
+                foreach (var sub in k.GetSubKeyNames()) Dump(path + "\\" + sub);
+            }
+            Dump(root);
+            UI.FileTypes.Unregister(new[] { ".mp3", ".flac" });
+            log.WriteLine($"after unregister: registered={UI.FileTypes.IsRegistered()}");
+            Dump(root);
+        }
+        catch (Exception ex) { log.WriteLine("ERROR " + ex); }
+        finally { hk.DeleteSubKeyTree(root, false); log.WriteLine($"scratch key removed: {hk.OpenSubKey(root) == null}"); }
     }
 
     static void ScanTest(string file, string[] roots)
@@ -75,7 +168,7 @@ static class SingleInstance
             c.Connect(2000);
             using var w = new StreamWriter(c);
             if (args.Length == 0) w.WriteLine(ShowCommand);
-            foreach (var a in args) w.WriteLine(IsUrl(a) ? a : Path.GetFullPath(a));
+            foreach (var a in args) w.WriteLine(IsUrl(a) || IsSwitch(a) ? a : Path.GetFullPath(a));
         }
         catch { /* the first instance is closing: nothing to do */ }
     }
@@ -101,6 +194,9 @@ static class SingleInstance
         }) { IsBackground = true, Name = "Rinamp pipe" };
         t.Start();
     }
+
+    /// <summary>"/ADD" (Winamp's switch): enqueue the files instead of playing them.</summary>
+    public static bool IsSwitch(string s) => s.Equals("/ADD", StringComparison.OrdinalIgnoreCase);
 
     public static bool IsUrl(string s) =>
         s.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || s.StartsWith("https://", StringComparison.OrdinalIgnoreCase);

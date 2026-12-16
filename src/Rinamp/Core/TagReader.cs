@@ -11,9 +11,10 @@ public static class TagReader
         {
             using var f = TagLib.File.Create(item.Path, null, TagLib.ReadStyle.Average | TagLib.ReadStyle.PictureLazy);
             var t = f.Tag;
-            var artist = t.FirstPerformer ?? t.FirstAlbumArtist;
+            var artist = (t.FirstPerformer ?? t.FirstAlbumArtist ?? "").Trim();
             if (!string.IsNullOrWhiteSpace(t.Title))
-                item.Title = string.IsNullOrWhiteSpace(artist) ? t.Title.Trim() : $"{artist.Trim()} - {t.Title.Trim()}";
+                item.Title = TitleFormat.Apply(new TitleFormat.Fields(t.Title.Trim(), artist, (t.Album ?? "").Trim(),
+                    (t.FirstAlbumArtist ?? "").Trim(), (int)t.Year, (t.FirstGenre ?? "").Trim(), (int)t.Track, item.Path));
             if (f.Properties is { } p)
             {
                 if (p.Duration > TimeSpan.Zero) item.Duration = p.Duration;
@@ -22,6 +23,36 @@ public static class TagReader
         }
         catch { /* not a tagged file, or unreadable: keep the file name */ }
         item.TagsLoaded = true;
+    }
+}
+
+/// <summary>ReplayGain values of a file, in dB (NaN when the file has none).</summary>
+public readonly record struct ReplayGain(double Track, double TrackPeak, double Album, double AlbumPeak)
+{
+    public static readonly ReplayGain None = new(double.NaN, double.NaN, double.NaN, double.NaN);
+
+    public static ReplayGain Read(string path)
+    {
+        try
+        {
+            using var f = TagLib.File.Create(path, null, TagLib.ReadStyle.PictureLazy);
+            var t = f.Tag;
+            return new ReplayGain(t.ReplayGainTrackGain, t.ReplayGainTrackPeak, t.ReplayGainAlbumGain, t.ReplayGainAlbumPeak);
+        }
+        catch { return None; }
+    }
+
+    /// <summary>The volume factor for a mode (1 track, 2 album), with the preamp and, optionally, kept from clipping.</summary>
+    public float Factor(int mode, float defaultDb, float preampDb, bool noClip)
+    {
+        if (mode == 0) return 1f;
+        double g = mode == 2 && !double.IsNaN(Album) ? Album : Track;
+        double peak = mode == 2 && !double.IsNaN(AlbumPeak) ? AlbumPeak : TrackPeak;
+        if (mode == 1 && double.IsNaN(g)) { g = Album; peak = AlbumPeak; }
+        double db = (double.IsNaN(g) ? defaultDb : g) + preampDb;
+        double f = Math.Pow(10, db / 20);
+        if (noClip && !double.IsNaN(peak) && peak > 0 && f * peak > 1) f = 1 / peak;
+        return (float)Math.Clamp(f, 0.01, 8);
     }
 }
 

@@ -29,6 +29,38 @@ public sealed class AudioEngine : IDisposable
     public int Channels { get; private set; }        // of the file (1 = mono)
     public bool IsOpen => _out != null;
 
+    /// <summary>waveOut device: -1 = Windows' default. Used from the next song on.</summary>
+    public int DeviceNumber { get; set; } = -1;
+
+    /// <summary>Total output buffer in milliseconds (split in 3). Used from the next song on.</summary>
+    public int BufferMs { get; set; } = 240;
+
+    float _gain = 1f;
+    /// <summary>Extra volume factor for this song (ReplayGain).</summary>
+    public float Gain
+    {
+        get => _gain;
+        set { _gain = value; if (_vb != null) _vb.Gain = value; }
+    }
+
+    /// <summary>The output devices: (number, name); -1 is Windows' default.</summary>
+    public static List<(int id, string name)> Devices()
+    {
+        var list = new List<(int, string)> { (-1, "Windows default device") };
+        try
+        {
+            for (int i = 0; i < WaveOut.DeviceCount; i++) list.Add((i, WaveOut.GetCapabilities(i).ProductName));
+        }
+        catch { }
+        return list;
+    }
+
+    /// <summary>Fades the sound out over <paramref name="ms"/>; FadeDone turns true at the end.</summary>
+    public void StartFade(int ms) => _vb?.StartFade(Math.Max(1, ms * Math.Max(1, SampleRate) / 1000));
+
+    public bool Fading => _vb is { Fading: true };
+    public bool FadeDone => _vb is { FadeDone: true };
+
     /// <summary>The song played to its end (raised on the UI thread).</summary>
     public event Action? Ended;
 
@@ -64,9 +96,9 @@ public sealed class AudioEngine : IDisposable
             }
             _seek = new SeekableSource(reader, sp);
             _tap = new SampleTap(new EqualizerProvider(_seek, Eq));
-            _vb = new VolumeBalance(_tap) { Volume = _volume, Balance = _balance };
+            _vb = new VolumeBalance(_tap) { Volume = _volume, Balance = _balance, Gain = _gain };
             _sync = SynchronizationContext.Current;
-            _out = new WaveOut { BufferMilliseconds = 80, NumberOfBuffers = 3 };
+            _out = new WaveOut { BufferMilliseconds = Math.Clamp(BufferMs, 60, 2000) / 3, NumberOfBuffers = 3, DeviceNumber = DeviceNumber };
             _out.Init(new SampleToWaveProvider16(_vb));
             _out.PlaybackStopped += OnPlaybackStopped;
             _reader = reader;
@@ -120,6 +152,7 @@ public sealed class AudioEngine : IDisposable
             _userStop = true;
             _out.Stop();
         }
+        _vb?.CancelFade();
         _seek?.RequestSeek(TimeSpan.Zero);
         State = PlayState.Stopped;
     }
@@ -325,14 +358,41 @@ sealed class VolumeBalance : ISampleProvider
     public WaveFormat WaveFormat => _src.WaveFormat;
     public volatile float Volume = 1f;
     public volatile float Balance;
+    public volatile float Gain = 1f;
+    int _fadeTotal, _fadeLeft;   // frames
+    volatile bool _fading, _fadeDone;
+
+    public bool Fading => _fading;
+    public bool FadeDone => _fadeDone;
+
+    public void CancelFade() { _fading = false; _fadeDone = false; }
+
+    public void StartFade(int frames)
+    {
+        _fadeTotal = _fadeLeft = frames;
+        _fadeDone = false;
+        _fading = true;
+    }
 
     public int Read(Span<float> buffer)
     {
         int n = _src.Read(buffer);
-        float v = Volume * Volume;   // a curve that sounds even across the slider
+        float v = Volume * Volume * Gain;   // a curve that sounds even across the slider
         float b = Balance;
         float l = v * (b > 0 ? 1 - b : 1), r = v * (b < 0 ? 1 + b : 1);
-        for (int i = 0; i + 1 < n; i += 2) { buffer[i] *= l; buffer[i + 1] *= r; }
+        if (!_fading)
+        {
+            for (int i = 0; i + 1 < n; i += 2) { buffer[i] *= l; buffer[i + 1] *= r; }
+            return n;
+        }
+        for (int i = 0; i + 1 < n; i += 2)
+        {
+            float f = _fadeLeft > 0 ? (float)_fadeLeft / _fadeTotal : 0f;
+            f *= f;
+            if (_fadeLeft > 0) _fadeLeft--;
+            buffer[i] *= l * f; buffer[i + 1] *= r * f;
+        }
+        if (_fadeLeft == 0) _fadeDone = true;
         return n;
     }
 }

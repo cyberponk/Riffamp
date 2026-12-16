@@ -4,43 +4,50 @@ A lightweight music player for classic `.wsz` skins, written in C# / .NET 10 (Wi
 The lightweight successor to Soranix: the same player, equalizer and playlist windows, without a
 bundled browser engine.
 
-## Status: stage 1 (player core)
+## Status
 
 Works now:
-- Main window, equalizer and playlist editor drawn from classic skins (4 MIT skins built in, any `.wsz` loads)
-- Windows snap to each other and to screen edges; docked windows move with the main window
-- Normal / double / triple size (Ctrl+D), always on top (Ctrl+T)
-- Local files: MP3, M4A/AAC, FLAC, OGG Vorbis, WAV, WMA, AIFF (Windows Media Foundation + NVorbis)
-- Tags and durations (TagLib#), read in the background
-- 10-band equalizer with preamp and presets; volume and balance
-- Spectrum analyzer and oscilloscope (click the display to switch)
-- Playlists: drag and drop files/folders, sort, select, remove, `.m3u`/`.m3u8` load and save
-- Shuffle and repeat; the playlist, window positions and settings are restored on start
-- Opening files from Explorer hands them to the running Rinamp (single instance)
+- Main window and equalizer drawn from classic skins (4 MIT skins built in, any `.wsz` loads); both can
+  be zoomed freely by dragging their bottom-right corner (snaps to sharp 1×/2×/3× sizes)
+- Library window (replaces the playlist editor): music folders, All songs / Albums / Artists / Genres /
+  Years / Recently added / Most played, folder tree, search, sortable list, Now playing queue
+- Library store like Winamp's Media Library: one binary file, 13,000 songs load in ~30 ms, rescans only
+  read new or changed files, folders are watched while Rinamp runs
+- Options menu and Preferences (Ctrl+P) like Winamp's: taskbar/tray, always on top, size, EasyMove,
+  snapping, one instance, output device, buffer, fade-out, manual advance, resume on start, ReplayGain,
+  seek/volume steps, title format, title scrolling, visualizer styles, library folders, Explorer
+  integration ("Play / Enqueue in Rinamp"), media keys and Winamp's global hotkeys, skins
+- Local files: MP3, M4A/AAC, FLAC, OGG Vorbis, WAV, WMA, AIFF; internet streams (Ctrl+L)
+- 10-band equalizer with preamp and presets; volume and balance; spectrum analyzer and oscilloscope
 
-Next stages: 2 library, lyrics, covers, bigger visualizer · 3 YouTube Music · 4 Radio/TuneIn, Plex, Navidrome, SoundCloud.
+Next: Now Playing window (cover, lyrics, video) · YouTube Music · Radio, Plex, Navidrome, SoundCloud.
 
 ## Keys
 
 | Key | Action | Key | Action |
 |---|---|---|---|
-| Z / X / C / V / B | previous / play / pause / stop / next | L / Shift+L | play files / folder |
-| ← / → | seek 5 s | ↑ / ↓ | volume |
-| S / R | shuffle / repeat | Alt+G / Alt+E | equalizer / playlist |
-| Ctrl+D | double size | Ctrl+T | always on top |
-| Playlist: Enter, Delete, Ctrl+A, Shift/Ctrl+click | | | |
+| Z / X / C / V / B | previous / play / pause / stop / next | L / Shift+L / Ctrl+L | open files / folder / URL |
+| Shift+V / Ctrl+V | stop with fade-out / stop after this song | J / Ctrl+J | jump to song / to time |
+| ← / → | seek | ↑ / ↓ | volume |
+| Ctrl+Z / Ctrl+B | start / end of the list | Num 1 / Num 3 | 10 songs back / forward |
+| S / R | shuffle / repeat | Alt+G / Alt+E | equalizer / library |
+| Ctrl+P | preferences | Ctrl+T | time elapsed / remaining |
+| Ctrl+A | always on top | Ctrl+E / Ctrl+D | EasyMove / double size |
 
 ## Build and run
 
 The .NET 10 SDK lives in `Y:\tools\DOTNET-10-SDK` (not on PATH).
 
 ```
-build.cmd        rem Release build into publish\fd (2.8 MB, needs the .NET 10 Desktop Runtime)
-run.cmd          rem runs publish\fd\Rinamp.exe with the SDK's runtime
+run.cmd          rem starts Rinamp (builds it first if there is no build yet)
+run.cmd build    rem builds the latest code, then starts it
+build.cmd        rem Release build into publish\fd (needs the .NET 10 Desktop Runtime)
 build.cmd sc     rem one self-contained Rinamp.exe (~49 MB, nothing to install, ~40 MB more RAM)
 ```
 
-Debug helper: `Rinamp.exe --render <folder> [music files]` draws every window to PNG files and exits.
+Debug helpers: `--render <folder>` draws every window and Preferences page to PNG; `--selftest <log> <song>`
+checks title formats, ReplayGain, fade-out, output devices and hotkeys; `--test-filetypes <log>` tries the
+Explorer integration under a scratch registry key; `--scan <library.dat> <folder>` times a library scan.
 
 ## Measured (Windows 11, December 2026)
 
@@ -52,7 +59,7 @@ Debug helper: `Rinamp.exe --render <folder> [music files]` draws every window to
 
 ## Data
 
-Settings, playlist and user skins: `%APPDATA%\Rinamp`.
+Settings, playlist, library and user skins: `%APPDATA%\Rinamp`.
 
 ## Credits
 

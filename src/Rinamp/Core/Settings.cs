@@ -54,6 +54,48 @@ public sealed class Settings
     public bool OnTop { get; set; }
     public int VisMode { get; set; }
     public int Current { get; set; } = -1;
+    public double ResumeSeconds { get; set; }
+
+    // ---- Preferences: General
+    public int TaskbarMode { get; set; }          // 0 taskbar, 1 tray only, 2 taskbar and tray
+    public bool AllowMultiple { get; set; }
+    public bool SnapWindows { get; set; } = true;
+    public int SnapDistance { get; set; } = 10;
+    public bool EasyMove { get; set; } = true;
+
+    // ---- Playback
+    public int OutputDevice { get; set; } = -1;   // -1 = Windows default (wave mapper)
+    public int BufferMs { get; set; } = 240;
+    public int FadeOutMs { get; set; } = 1500;
+    public bool FadeOnStop { get; set; }
+    public bool ManualAdvance { get; set; }
+    public bool ResumeOnStart { get; set; }
+    public int ReplayGainMode { get; set; }       // 0 off, 1 track, 2 album
+    public float ReplayGainDefaultDb { get; set; } = 0f;   // for songs without ReplayGain tags
+    public float ReplayGainPreampDb { get; set; } = 0f;
+    public bool ReplayGainNoClip { get; set; } = true;
+    public int SeekStep { get; set; } = 5;        // seconds
+    public int VolumeStep { get; set; } = 4;      // percent
+
+    // ---- Titles
+    public string TitleFormat { get; set; } = Core.TitleFormat.Default;
+    public bool ScrollTitle { get; set; } = true;
+
+    // ---- Visualization
+    public int VisStyle { get; set; }             // 0 normal, 1 fire, 2 line
+    public bool VisThinBands { get; set; }
+    public bool VisPeaks { get; set; } = true;
+    public int VisFalloff { get; set; } = 2;      // 0 slowest .. 4 fastest
+    public int VisPeakFalloff { get; set; } = 2;
+    public int VisOscStyle { get; set; } = 1;     // 0 dots, 1 lines, 2 solid
+
+    // ---- Library
+    public bool LibScanOnStart { get; set; } = true;
+    public bool LibWatch { get; set; } = true;
+
+    // ---- Hotkeys
+    public bool MediaKeys { get; set; } = true;
+    public bool GlobalHotkeys { get; set; }
 
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 

@@ -43,7 +43,7 @@ public sealed class Track
 
     public PlaylistItem ToPlaylistItem() => new(Path)
     {
-        Title = Display,
+        Title = TitleFormat.Apply(new TitleFormat.Fields(Title, Artist, Album, AlbumArtist, Year, Genre, TrackNo, Path)),
         Duration = DurationMs > 0 ? Duration : null,
         Bitrate = Bitrate,
         TagsLoaded = true,

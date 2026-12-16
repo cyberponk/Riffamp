@@ -37,11 +37,26 @@ public sealed class MainWindow : SkinForm
     {
         ShowInTaskbar = true;
         Text = "Rinamp";
-        _vis.Mode = app.S.VisMode;
+        ApplyVisSettings();
         SetLogicalSize(275, 116);
     }
 
     public int VisMode => _vis.Mode;
+
+    /// <summary>Takes the visualizer options from the settings.</summary>
+    public void ApplyVisSettings()
+    {
+        var s = App.S;
+        _vis.Mode = Math.Clamp(s.VisMode, 0, 2);
+        _vis.Style = s.VisStyle;
+        _vis.Thin = s.VisThinBands;
+        _vis.Peaks = s.VisPeaks;
+        _vis.Falloff = s.VisFalloff;
+        _vis.PeakFalloff = s.VisPeakFalloff;
+        _vis.OscStyle = s.VisOscStyle;
+        App.KickTimer();
+        Invalidate();
+    }
 
     protected override CreateParams CreateParams
     {
@@ -169,13 +184,14 @@ public sealed class MainWindow : SkinForm
             _marqueeSkin = sk;
             _marqueeOffset = 0;
             _marqueeStrip?.Dispose();
-            bool scroll = text.Length * SkinText.CharW > MarqueeRect.Width;
+            bool scroll = App.S.ScrollTitle && text.Length * SkinText.CharW > MarqueeRect.Width;
             _marqueeStrip = SkinText.Strip(sk, scroll ? text + "  ***  " : text);
         }
         var strip = _marqueeStrip;
         int w = MarqueeRect.Width, x = MarqueeRect.X, y = MarqueeRect.Y;
-        if (strip.Width <= w && _marqueeText.Length * SkinText.CharW <= w)
+        if (strip.Width <= w && _marqueeText.Length * SkinText.CharW <= w || !App.S.ScrollTitle)
         {
+            _marqueeOffset = 0;
             g.DrawImage(strip, new Rectangle(x, y, strip.Width, 6), 0, 0, strip.Width, 6, GraphicsUnit.Pixel);
             return;
         }
@@ -189,7 +205,7 @@ public sealed class MainWindow : SkinForm
     public bool Tick()
     {
         bool moving = _vis.Update(App.Engine);
-        bool scrolling = _marqueeText.Length * SkinText.CharW > MarqueeRect.Width;
+        bool scrolling = App.S.ScrollTitle && _marqueeText.Length * SkinText.CharW > MarqueeRect.Width;
         long now = Environment.TickCount64;
         if (scrolling && now >= _marqueeNext)
         {
@@ -213,14 +229,19 @@ public sealed class MainWindow : SkinForm
     {
         base.OnMouseDown(e);
         var p = ToL(e.Location);
-        if (e.Button == MouseButtons.Right) { App.ShowMainMenu(this, Cursor.Position); return; }
+        if (e.Button == MouseButtons.Right)
+        {
+            if (HitTest(p) == H.Vis) App.ShowVisMenu(this, Cursor.Position);
+            else App.ShowMainMenu(this, Cursor.Position);
+            return;
+        }
         if (e.Button != MouseButtons.Left) return;
 
         var h = HitTest(p);
         switch (h)
         {
             case H.None: case H.Clutter:
-                BeginMove();
+                if (App.S.EasyMove || p.Y < 14) BeginMove();   // EasyMove: drag from anywhere, else by the title bar
                 return;
             case H.Pos:
                 if (App.Engine.State == PlayState.Stopped || App.Engine.Duration <= TimeSpan.Zero) return;
@@ -235,6 +256,7 @@ public sealed class MainWindow : SkinForm
             case H.Vis:
                 _vis.NextMode();
                 App.S.VisMode = _vis.Mode;
+                if (_vis.Mode == 2) App.KickTimer();
                 App.KickTimer();
                 Invalidate();
                 return;
@@ -304,7 +326,7 @@ public sealed class MainWindow : SkinForm
     protected override void OnMouseWheel(MouseEventArgs e)
     {
         base.OnMouseWheel(e);
-        App.SetVolume(App.Engine.Volume + Math.Sign(e.Delta) * 0.04f);
+        App.SetVolume(App.Engine.Volume + Math.Sign(e.Delta) * App.S.VolumeStep / 100f);
     }
 
     static float PosFrac(Point p) => Math.Clamp((p.X - 16 - 14) / (float)(248 - 29), 0f, 1f);

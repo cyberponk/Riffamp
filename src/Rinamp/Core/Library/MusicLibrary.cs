@@ -61,6 +61,14 @@ public sealed partial class MusicLibrary
         _dirty = true;
     }
 
+    /// <summary>Forgets play counts, last-played dates and ratings.</summary>
+    public void ResetStats()
+    {
+        foreach (var t in _tracks) { t.PlayCount = 0; t.LastPlayed = 0; t.Rating = 0; }
+        _dirty = true;
+        Changed?.Invoke();
+    }
+
     public void SaveIfDirty()
     {
         if (!_dirty || Scanning) return;

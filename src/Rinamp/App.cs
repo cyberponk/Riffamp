@@ -28,6 +28,18 @@ public sealed class App : IDisposable
     readonly Timer? _timer;
     readonly bool _forRender;
     int _failStreak;
+    bool _fadeStop, _stopAfterCurrent;
+    ReplayGain _rg = ReplayGain.None;
+    PreferencesWindow? _prefs;
+    GlobalKeys? _keys;
+    (bool media, bool ctrlAlt) _keysOn;
+    NotifyIcon? _tray;
+    readonly List<FileSystemWatcher> _watchers = new();
+    string _watchKey = "";
+    Timer? _watchDelay;
+
+    /// <summary>Global hotkeys another program already holds.</summary>
+    public List<string> HotkeyFailures { get; private set; } = new();
     string? _error;
     long _errorUntil;
 
@@ -44,6 +56,9 @@ public sealed class App : IDisposable
         }
         Scale = S.Scale is >= 1 and <= 4 ? S.Scale : AutoScale();
 
+        TitleFormat.Current = S.TitleFormat;
+        Engine.DeviceNumber = S.OutputDevice;
+        Engine.BufferMs = S.BufferMs;
         Engine.Volume = S.Volume;
         Engine.Balance = S.Balance;
         Engine.Eq.Enabled = S.EqOn;
@@ -62,6 +77,7 @@ public sealed class App : IDisposable
         Main = new MainWindow(this);
         EqWin = new EqWindow(this);
         LibWin = new LibraryWindow(this);
+        Windows.SnapDistance = S.SnapWindows ? S.SnapDistance : 0;
         Windows.Register(Main, isMain: true);
         Windows.Register(EqWin);
         Windows.Register(LibWin);
@@ -83,10 +99,20 @@ public sealed class App : IDisposable
         {
             if (S.EqVisible) EqWin.Show();
             if (S.LibVisible) LibWin.Show();
+            ApplySettings();
             Main.Activate();
             Main.TrackChanged();
-            if (args.Length > 0) AddPaths(args, replace: true, play: true);
-            if (S.LibraryFolders.Count > 0) RescanLibrary();
+            if (args.Length > 0) OpenArgs(args);
+            else if (S.ResumeOnStart && Pl.Current >= 0)
+            {
+                PlayIndex(Pl.Current, countPlay: false);
+                if (S.ResumeSeconds > 1) Engine.Seek(TimeSpan.FromSeconds(S.ResumeSeconds));
+            }
+            if (S.LibScanOnStart && S.LibraryFolders.Count > 0) RescanLibrary();
+        };
+        Main.Resize += (_, _) =>
+        {
+            if (Main.WindowState == FormWindowState.Minimized && S.TaskbarMode == 1) HideToTray();
         };
         Main.FormClosing += (_, _) => SaveAll();
 
@@ -170,6 +196,7 @@ public sealed class App : IDisposable
     {
         bool moving = Main.Tick();
         if (_tags.TakeDirty()) { LibWin.Invalidate(); Main.Invalidate(); }
+        if (_fadeStop && Engine.FadeDone) { _fadeStop = false; StopNow(); }
         bool playing = Engine.State == PlayState.Playing;
         // fast while the analyzer moves, slow (title scroll, pause blink) otherwise
         int want = playing || moving ? 33 : 200;
@@ -178,12 +205,15 @@ public sealed class App : IDisposable
 
     // ---------------------------------------------------------------- playback
 
-    public void PlayIndex(int i)
+    public void PlayIndex(int i, bool countPlay = true)
     {
         if (i < 0 || i >= Pl.Count) return;
         var it = Pl.Items[i];
         Pl.CurrentItem = it;
+        _fadeStop = false;
         if (!it.TagsLoaded) TagReader.Fill(it);
+        _rg = it.IsUrl || S.ReplayGainMode == 0 ? ReplayGain.None : ReplayGain.Read(it.Path);
+        Engine.Gain = GainFactor();
         try
         {
             Engine.Open(it.Path);
@@ -202,14 +232,28 @@ public sealed class App : IDisposable
             }
             else _failStreak = 0;
         }
-        Library.MarkPlayed(it.Path);
+        if (countPlay) Library.MarkPlayed(it.Path);
+        UpdateTrayText();
         Main.TrackChanged();
         LibWin.Invalidate();
         KickTimer();
     }
 
+    float GainFactor() => _rg.Factor(S.ReplayGainMode, S.ReplayGainDefaultDb, S.ReplayGainPreampDb, S.ReplayGainNoClip);
+
     void OnEnded()
     {
+        if (_stopAfterCurrent || S.ManualAdvance)
+        {
+            // stop here; Play goes on with the next song (manual advance) or this one again (stop after current)
+            int nextIdx = _stopAfterCurrent ? Pl.Current : Pl.NextIndex(S.Shuffle, S.Repeat);
+            _stopAfterCurrent = false;
+            Engine.Close();
+            if (nextIdx >= 0) Pl.Current = nextIdx;
+            Main.TrackChanged();
+            LibWin.Invalidate();
+            return;
+        }
         int next = Pl.NextIndex(S.Shuffle, S.Repeat);
         if (next >= 0) PlayIndex(next);
         else { Engine.Close(); Main.Invalidate(); LibWin.Invalidate(); }
@@ -233,10 +277,54 @@ public sealed class App : IDisposable
 
     public void Stop()
     {
+        if (S.FadeOnStop && !_fadeStop && Engine.State == PlayState.Playing) StopWithFade();
+        else StopNow();
+    }
+
+    void StopNow()
+    {
+        _fadeStop = false;
         Engine.Stop();
         Main.Invalidate();
         LibWin.Invalidate();
     }
+
+    /// <summary>Shift+V: fade out, then stop.</summary>
+    public void StopWithFade()
+    {
+        if (Engine.State != PlayState.Playing || _fadeStop) { StopNow(); return; }
+        Engine.StartFade(S.FadeOutMs);
+        _fadeStop = true;
+        KickTimer();
+    }
+
+    /// <summary>Ctrl+V: stop when this song ends.</summary>
+    public void ToggleStopAfterCurrent() => _stopAfterCurrent = !_stopAfterCurrent;
+
+    public void StartOfList() => Step(Pl.Count > 0 ? 0 : -1);
+    public void EndOfList() => Step(Pl.Count - 1);
+    public void JumpTracks(int delta) { if (Pl.Count > 0) Step(Math.Clamp(Math.Max(0, Pl.Current) + delta, 0, Pl.Count - 1)); }
+
+    public void JumpToTime()
+    {
+        if (Engine.State == PlayState.Stopped) return;
+        if (Dialogs.AskTime(Main, Engine.Position, Engine.Duration) is { } t) { Engine.Seek(t); Main.Invalidate(); }
+    }
+
+    public void JumpToFile()
+    {
+        if (Pl.Count == 0) return;
+        int i = Dialogs.JumpToFile(Main, Pl.Items, Pl.Current);
+        if (i >= 0) PlayIndex(i);
+    }
+
+    public void OpenUrlDialog()
+    {
+        if (Dialogs.AskUrl(Main) is { } url) AddPaths(new[] { url }, replace: true, play: true);
+    }
+
+    public void ToggleTimeDisplay() { S.TimeRemaining = !S.TimeRemaining; Main.Invalidate(); }
+    public void ToggleEasyMove() => S.EasyMove = !S.EasyMove;
 
     public void Next() => Step(Pl.NextIndex(S.Shuffle, wrap: true));
     public void Prev() => Step(Pl.PrevIndex(S.Shuffle));
@@ -332,17 +420,213 @@ public sealed class App : IDisposable
     void SetTopMost(bool on)
     {
         S.OnTop = on;
-        foreach (var w in Windows.Windows) w.TopMost = on;
+        foreach (var w in Windows.Windows) if (w.TopMost != on) w.TopMost = on;
+        if (_prefs != null) _prefs.TopMost = on;
     }
 
+    /// <summary>1..4, or 0 to follow the screen. Also undoes the windows' own zoom.</summary>
     public void SetScale(int n)
     {
-        if (n == Scale) return;
+        int target = n == 0 ? AutoScale() : Math.Clamp(n, 1, 4);
         int old = Scale;
-        Scale = n;
         S.Scale = n;
         S.MainZoom = S.EqZoom = 0;
-        Windows.Rescale(old, n);
+        Scale = target;
+        Windows.Rescale(old, target);
+    }
+
+    // ---------------------------------------------------------------- preferences
+
+    public void ShowPreferences(string? page = null)
+    {
+        if (_prefs is { IsDisposed: false })
+        {
+            if (page != null) _prefs.SelectPage(page);
+            _prefs.Activate();
+            return;
+        }
+        _prefs = new PreferencesWindow(this, page) { TopMost = S.OnTop };
+        _prefs.FormClosed += (_, _) => _prefs = null;
+        _prefs.Show();
+    }
+
+    /// <summary>Puts the settings into effect (called after every change in Preferences).</summary>
+    public void ApplySettings()
+    {
+        TitleFormat.Current = S.TitleFormat;
+        Windows.SnapDistance = S.SnapWindows ? Math.Max(1, S.SnapDistance) : 0;
+        SetTopMost(S.OnTop);
+        Engine.Gain = GainFactor();
+        if (Engine.DeviceNumber != S.OutputDevice || Engine.BufferMs != S.BufferMs)
+        {
+            Engine.DeviceNumber = S.OutputDevice;
+            Engine.BufferMs = S.BufferMs;
+            RestartOutput();
+        }
+        Main.ApplyVisSettings();
+        if (!_forRender)
+        {
+            ApplyTaskbar();
+            ApplyHotkeys();
+            ApplyWatch();
+        }
+        foreach (var w in Windows.Windows) w.Invalidate();
+    }
+
+    /// <summary>A new device or buffer: open the song again where it was.</summary>
+    void RestartOutput()
+    {
+        if (!Engine.IsOpen || Pl.CurrentItem == null) return;
+        var state = Engine.State;
+        var pos = Engine.Position;
+        if (state == PlayState.Stopped) { Engine.Close(); return; }
+        PlayIndex(Pl.Current, countPlay: false);
+        Engine.Seek(pos);
+        if (state == PlayState.Paused) Engine.Pause();
+    }
+
+    /// <summary>The playlist's titles again, after the title format changed.</summary>
+    public void RetitlePlaylist()
+    {
+        var reread = new List<PlaylistItem>();
+        foreach (var it in Pl.Items)
+        {
+            if (Library.Find(it.Path) is { } t) it.Title = t.ToPlaylistItem().Title;
+            else if (!it.IsUrl) { it.TagsLoaded = false; reread.Add(it); }
+        }
+        _tags.Enqueue(reread);
+        Pl.RaiseChanged();
+        Main.TrackChanged();
+    }
+
+    public void ResetPlayCounts() => Library.ResetStats();
+
+    // ---------------------------------------------------------------- taskbar, tray, hotkeys, folder watching
+
+    void ApplyTaskbar()
+    {
+        bool taskbar = S.TaskbarMode != 1, tray = S.TaskbarMode != 0;
+        if (Main.ShowInTaskbar != taskbar) Main.ShowInTaskbar = taskbar;
+        if (tray && _tray == null)
+        {
+            var m = new ContextMenuStrip();
+            m.Items.Add(Item("Show Rinamp", ShowFromTray));
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add(Item("Previous", Prev));
+            m.Items.Add(Item("Play", Play));
+            m.Items.Add(Item("Pause", Pause));
+            m.Items.Add(Item("Stop", Stop));
+            m.Items.Add(Item("Next", Next));
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add(Item("Preferences...", () => ShowPreferences()));
+            m.Items.Add(Item("Exit", () => Main.Close()));
+            _tray = new NotifyIcon { Icon = SkinForm.AppIcon, ContextMenuStrip = m, Visible = true };
+            _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowFromTray(); };
+            UpdateTrayText();
+        }
+        else if (!tray && _tray != null)
+        {
+            _tray.Visible = false;
+            _tray.ContextMenuStrip?.Dispose();
+            _tray.Dispose();
+            _tray = null;
+            if (!Main.Visible) ShowFromTray();
+        }
+    }
+
+    void UpdateTrayText()
+    {
+        if (_tray == null) return;
+        var t = Pl.CurrentItem?.Display is { } d ? $"{d} - Rinamp" : "Rinamp";
+        _tray.Text = t.Length > 127 ? t[..124] + "..." : t;
+    }
+
+    void HideToTray()
+    {
+        foreach (var w in Windows.Windows) w.Hide();
+    }
+
+    void ShowFromTray()
+    {
+        Main.Show();
+        if (Main.WindowState == FormWindowState.Minimized) Main.WindowState = FormWindowState.Normal;
+        if (S.EqVisible) EqWin.Show();
+        if (S.LibVisible) LibWin.Show();
+        Main.Activate();
+    }
+
+    void ApplyHotkeys()
+    {
+        var want = (S.MediaKeys, S.GlobalHotkeys);
+        if (_keys != null && want == _keysOn) return;
+        _keys ??= new GlobalKeys(OnGlobalKey);
+        HotkeyFailures = _keys.Apply(S.MediaKeys, S.GlobalHotkeys);
+        _keysOn = want;
+    }
+
+    void OnGlobalKey(GlobalKeys.Act a)
+    {
+        switch (a)
+        {
+            case GlobalKeys.Act.PlayPause: if (Engine.State == PlayState.Stopped) Play(); else Pause(); break;
+            case GlobalKeys.Act.Play: Play(); break;
+            case GlobalKeys.Act.Pause: Pause(); break;
+            case GlobalKeys.Act.Stop: Stop(); break;
+            case GlobalKeys.Act.Next: Next(); break;
+            case GlobalKeys.Act.Prev: Prev(); break;
+            case GlobalKeys.Act.VolUp: SetVolume(Engine.Volume + S.VolumeStep / 100f); break;
+            case GlobalKeys.Act.VolDown: SetVolume(Engine.Volume - S.VolumeStep / 100f); break;
+            case GlobalKeys.Act.Fwd: SeekBy(S.SeekStep); break;
+            case GlobalKeys.Act.Back: SeekBy(-S.SeekStep); break;
+        }
+    }
+
+    /// <summary>Watches the music folders; changes start a rescan a few seconds after things calm down.</summary>
+    void ApplyWatch()
+    {
+        var key = S.LibWatch ? string.Join("|", S.LibraryFolders) : "";
+        if (key == _watchKey) return;
+        _watchKey = key;
+        foreach (var w in _watchers) w.Dispose();
+        _watchers.Clear();
+        if (!S.LibWatch) return;
+        if (_watchDelay == null)
+        {
+            _watchDelay = new Timer { Interval = 4000 };
+            _watchDelay.Tick += (_, _) =>
+            {
+                if (Library.Scanning) return;   // try again at the next tick
+                _watchDelay.Stop();
+                RescanLibrary();
+            };
+        }
+        foreach (var dir in S.LibraryFolders)
+        {
+            try
+            {
+                var w = new FileSystemWatcher(dir)
+                {
+                    IncludeSubdirectories = true,
+                    InternalBufferSize = 64 * 1024,
+                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
+                };
+                FileSystemEventHandler h = (_, e) => OnFolderChange(e.FullPath);
+                w.Created += h; w.Changed += h; w.Deleted += h;
+                w.Renamed += (_, e) => OnFolderChange(e.FullPath);
+                w.Error += (_, _) => OnFolderChange("");
+                w.EnableRaisingEvents = true;
+                _watchers.Add(w);
+            }
+            catch { /* folder offline or not watchable (some network drives): rescans still work */ }
+        }
+    }
+
+    void OnFolderChange(string path)
+    {
+        // only audio files and folders matter (folder renames/deletes have no extension)
+        var ext = Path.GetExtension(path);
+        if (path.Length > 0 && ext.Length > 0 && !Playlist.IsAudio(path)) return;
+        Main.BeginInvoke(() => { _watchDelay!.Stop(); _watchDelay.Start(); });
     }
 
     public void LoadSkin(string? path)
@@ -362,7 +646,7 @@ public sealed class App : IDisposable
         }
     }
 
-    static IEnumerable<string> ListSkins()
+    public static IEnumerable<string> ListSkins()
     {
         foreach (var dir in new[] { AppPaths.BundledSkins, AppPaths.UserSkins })
         {
@@ -448,11 +732,26 @@ public sealed class App : IDisposable
     {
         Main.BeginInvoke(() =>
         {
-            if (Main.WindowState == FormWindowState.Minimized) Main.WindowState = FormWindowState.Normal;
-            Main.Activate();
             var files = lines.Where(l => l != SingleInstance.ShowCommand).ToArray();
-            if (files.Length > 0) AddPaths(files, replace: true, play: true);
+            bool enqueue = files.Length > 0 && SingleInstance.IsSwitch(files[0]);
+            if (!enqueue)
+            {
+                if (!Main.Visible) ShowFromTray();
+                if (Main.WindowState == FormWindowState.Minimized) Main.WindowState = FormWindowState.Normal;
+                Main.Activate();
+            }
+            OpenArgs(files);
         });
+    }
+
+    /// <summary>Files from the command line: play them, or with /ADD first, add them to the end.</summary>
+    void OpenArgs(string[] args)
+    {
+        bool enqueue = args.Length > 0 && SingleInstance.IsSwitch(args[0]);
+        var files = args.Where(a => !SingleInstance.IsSwitch(a)).ToArray();
+        if (files.Length == 0) return;
+        if (enqueue) AddPaths(files, replace: false, play: Pl.Count == 0);
+        else AddPaths(files, replace: true, play: true);
     }
 
     // ---------------------------------------------------------------- library
@@ -533,10 +832,10 @@ public sealed class App : IDisposable
         catch (Exception ex) { MessageBox.Show(LibWin, ex.Message, "Rinamp", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
     }
 
-    public void AddLibraryFolderDialog()
+    public void AddLibraryFolderDialog(IWin32Window? owner = null)
     {
         using var d = new FolderBrowserDialog { Description = "Add a music folder to the library", UseDescriptionForTitle = true };
-        if (d.ShowDialog(LibWin.Visible ? LibWin : Main) == DialogResult.OK) AddLibraryFolder(d.SelectedPath);
+        if (d.ShowDialog(owner ?? (LibWin.Visible ? LibWin : Main)) == DialogResult.OK) AddLibraryFolder(d.SelectedPath);
     }
 
     public void AddLibraryFolder(string path)
@@ -578,27 +877,39 @@ public sealed class App : IDisposable
 
     public bool HandleKey(KeyEventArgs e)
     {
+        bool none = !e.Control && !e.Alt && !e.Shift, ctrl = e.Control && !e.Alt && !e.Shift;
         switch (e.KeyCode)
         {
-            case Keys.Z when !e.Control && !e.Alt: Prev(); return true;
-            case Keys.X when !e.Control && !e.Alt: Play(); return true;
-            case Keys.C when !e.Control && !e.Alt: Pause(); return true;
-            case Keys.V when !e.Control && !e.Alt: Stop(); return true;
-            case Keys.B when !e.Control && !e.Alt: Next(); return true;
+            case Keys.Z when none: Prev(); return true;
+            case Keys.Z when ctrl: StartOfList(); return true;
+            case Keys.X when none: Play(); return true;
+            case Keys.C when none: Pause(); return true;
+            case Keys.V when none: Stop(); return true;
+            case Keys.V when e.Shift && !e.Control && !e.Alt: StopWithFade(); return true;
+            case Keys.V when ctrl: ToggleStopAfterCurrent(); return true;
+            case Keys.B when none: Next(); return true;
+            case Keys.B when ctrl: EndOfList(); return true;
+            case Keys.L when ctrl: OpenUrlDialog(); return true;
             case Keys.L when !e.Control && !e.Alt:
                 if (e.Shift) OpenFolderDialog(true); else OpenFilesDialog(true);
                 return true;
-            case Keys.Left: SeekBy(-5); return true;
-            case Keys.Right: SeekBy(5); return true;
-            case Keys.Up: SetVolume(Engine.Volume + 0.04f); return true;
-            case Keys.Down: SetVolume(Engine.Volume - 0.04f); return true;
-            case Keys.S when !e.Control && !e.Alt: ToggleShuffle(); return true;
-            case Keys.R when !e.Control && !e.Alt: ToggleRepeat(); return true;
+            case Keys.J when none: JumpToFile(); return true;
+            case Keys.J when ctrl: JumpToTime(); return true;
+            case Keys.NumPad1 when none: JumpTracks(-10); return true;
+            case Keys.NumPad3 when none: JumpTracks(10); return true;
+            case Keys.Left when !e.Alt: SeekBy(-S.SeekStep); return true;
+            case Keys.Right when !e.Alt: SeekBy(S.SeekStep); return true;
+            case Keys.Up when !e.Alt: SetVolume(Engine.Volume + S.VolumeStep / 100f); return true;
+            case Keys.Down when !e.Alt: SetVolume(Engine.Volume - S.VolumeStep / 100f); return true;
+            case Keys.S when none: ToggleShuffle(); return true;
+            case Keys.R when none: ToggleRepeat(); return true;
             case Keys.G when e.Alt: ToggleEq(); return true;
             case Keys.E when e.Alt: ToggleLibrary(); return true;
-            case Keys.L when e.Control: ToggleLibrary(); return true;
-            case Keys.D when e.Control: SetScale(Scale == 1 ? 2 : 1); return true;
-            case Keys.T when e.Control: SetTopMost(!S.OnTop); return true;
+            case Keys.P when ctrl: ShowPreferences(); return true;
+            case Keys.T when ctrl: ToggleTimeDisplay(); return true;
+            case Keys.A when ctrl: SetTopMost(!S.OnTop); return true;
+            case Keys.E when ctrl: ToggleEasyMove(); return true;
+            case Keys.D when ctrl: SetScale(Scale == 1 ? 2 : 1); return true;
         }
         return false;
     }
@@ -610,25 +921,18 @@ public sealed class App : IDisposable
         return i;
     }
 
-    public void ShowMainMenu(Control owner, Point screen)
+    static ToolStripMenuItem Sub(string text, params ToolStripItem[] items)
     {
-        var m = new ContextMenuStrip();
-        m.Items.Add(Item("Play file...", () => OpenFilesDialog(true), keys: "L"));
-        m.Items.Add(Item("Play folder...", () => OpenFolderDialog(true), keys: "Shift+L"));
-        m.Items.Add(new ToolStripSeparator());
+        var m = new ToolStripMenuItem(text);
+        m.DropDownItems.AddRange(items);
+        return m;
+    }
 
-        var playback = new ToolStripMenuItem("Playback");
-        playback.DropDownItems.Add(Item("Previous", Prev, keys: "Z"));
-        playback.DropDownItems.Add(Item("Play", Play, keys: "X"));
-        playback.DropDownItems.Add(Item("Pause", Pause, keys: "C"));
-        playback.DropDownItems.Add(Item("Stop", Stop, keys: "V"));
-        playback.DropDownItems.Add(Item("Next", Next, keys: "B"));
-        playback.DropDownItems.Add(new ToolStripSeparator());
-        playback.DropDownItems.Add(Item("Shuffle", ToggleShuffle, S.Shuffle, "S"));
-        playback.DropDownItems.Add(Item("Repeat", ToggleRepeat, S.Repeat, "R"));
-        m.Items.Add(playback);
-
+    ToolStripMenuItem SkinsMenu()
+    {
         var skins = new ToolStripMenuItem("Skins");
+        skins.DropDownItems.Add(Item("Skin settings...", () => ShowPreferences("Skins"), keys: "Alt+S"));
+        skins.DropDownItems.Add(new ToolStripSeparator());
         skins.DropDownItems.Add(Item("Classic (built in)", () => LoadSkin(null), Skin == _baseSkin));
         foreach (var path in ListSkins())
         {
@@ -643,22 +947,109 @@ public sealed class App : IDisposable
             if (d.ShowDialog(Main) == DialogResult.OK) LoadSkin(d.FileName);
         }));
         skins.DropDownItems.Add(Item("Open skins folder", () => Process.Start("explorer.exe", $"\"{AppPaths.UserSkins}\"")));
-        m.Items.Add(skins);
+        return skins;
+    }
 
-        var size = new ToolStripMenuItem("Size");
-        for (int n = 1; n <= 3; n++)
-        {
-            int k = n;
-            size.DropDownItems.Add(Item(n == 1 ? "Normal" : n == 2 ? "Double" : "Triple", () => SetScale(k), Scale == k, n == 2 ? "Ctrl+D" : null));
-        }
-        m.Items.Add(size);
-        m.Items.Add(Item("Always on top", () => SetTopMost(!S.OnTop), S.OnTop, "Ctrl+T"));
+    void SetVis(Action change)
+    {
+        change();
+        Main.ApplyVisSettings();
+    }
+
+    /// <summary>The visualizer's options (right-click on it, or Main menu → Visualization).</summary>
+    public void FillVisMenu(ToolStripItemCollection items)
+    {
+        string[] speeds = { "Slowest", "Slow", "Moderate", "Fast", "Fastest" };
+        items.Add(Item("Spectrum analyzer", () => SetVis(() => S.VisMode = 0), S.VisMode == 0));
+        items.Add(Item("Oscilloscope", () => SetVis(() => S.VisMode = 1), S.VisMode == 1));
+        items.Add(Item("Off", () => SetVis(() => S.VisMode = 2), S.VisMode == 2));
+        items.Add(new ToolStripSeparator());
+        items.Add(Sub("Analyzer colours",
+            Item("Normal", () => SetVis(() => S.VisStyle = 0), S.VisStyle == 0),
+            Item("Fire", () => SetVis(() => S.VisStyle = 1), S.VisStyle == 1),
+            Item("Line", () => SetVis(() => S.VisStyle = 2), S.VisStyle == 2)));
+        items.Add(Sub("Bands",
+            Item("Thick", () => SetVis(() => S.VisThinBands = false), !S.VisThinBands),
+            Item("Thin", () => SetVis(() => S.VisThinBands = true), S.VisThinBands)));
+        items.Add(Item("Show peaks", () => SetVis(() => S.VisPeaks = !S.VisPeaks), S.VisPeaks));
+        items.Add(Sub("Bars fall", speeds.Select((n, i) => (ToolStripItem)Item(n, () => SetVis(() => S.VisFalloff = i), S.VisFalloff == i)).ToArray()));
+        items.Add(Sub("Peaks fall", speeds.Select((n, i) => (ToolStripItem)Item(n, () => SetVis(() => S.VisPeakFalloff = i), S.VisPeakFalloff == i)).ToArray()));
+        items.Add(Sub("Oscilloscope style",
+            Item("Dots", () => SetVis(() => S.VisOscStyle = 0), S.VisOscStyle == 0),
+            Item("Lines", () => SetVis(() => S.VisOscStyle = 1), S.VisOscStyle == 1),
+            Item("Solid", () => SetVis(() => S.VisOscStyle = 2), S.VisOscStyle == 2)));
+        items.Add(new ToolStripSeparator());
+        items.Add(Item("Visualization options...", () => ShowPreferences("Visualization")));
+    }
+
+    public void ShowVisMenu(Control owner, Point screen)
+    {
+        var m = new ContextMenuStrip();
+        FillVisMenu(m.Items);
+        m.Closed += (_, _) => owner.BeginInvoke(m.Dispose);
+        m.Show(screen);
+    }
+
+    /// <summary>The main menu, laid out like Winamp's.</summary>
+    public void ShowMainMenu(Control owner, Point screen)
+    {
+        var m = new ContextMenuStrip();
+        m.Items.Add(Item("About Rinamp...", ShowAbout));
         m.Items.Add(new ToolStripSeparator());
-        m.Items.Add(Item("Equalizer", ToggleEq, EqWin.Visible, "Alt+G"));
+        m.Items.Add(Sub("Play",
+            Item("File...", () => OpenFilesDialog(true), keys: "L"),
+            Item("URL...", OpenUrlDialog, keys: "Ctrl+L"),
+            Item("Folder...", () => OpenFolderDialog(true), keys: "Shift+L")));
+        m.Items.Add(new ToolStripSeparator());
         m.Items.Add(Item("Library", ToggleLibrary, LibWin.Visible, "Alt+E"));
+        m.Items.Add(Item("Equalizer", ToggleEq, EqWin.Visible, "Alt+G"));
         m.Items.Add(new ToolStripSeparator());
-        m.Items.Add(Item("About Rinamp", ShowAbout));
-        m.Items.Add(Item("Exit", () => Main.Close()));
+
+        var size = Sub("Size",
+            Item("Automatic", () => SetScale(0), S.Scale == 0 && S.MainZoom == 0),
+            Item("Normal", () => SetScale(1), S.Scale == 1 && S.MainZoom == 0),
+            Item("Double", () => SetScale(2), S.Scale == 2 && S.MainZoom == 0, "Ctrl+D"),
+            Item("Triple", () => SetScale(3), S.Scale == 3 && S.MainZoom == 0));
+        m.Items.Add(Sub("Options",
+            Item("Preferences...", () => ShowPreferences(), keys: "Ctrl+P"),
+            SkinsMenu(),
+            new ToolStripSeparator(),
+            Item("Time elapsed", () => { if (S.TimeRemaining) ToggleTimeDisplay(); }, !S.TimeRemaining, "Ctrl+T toggles"),
+            Item("Time remaining", () => { if (!S.TimeRemaining) ToggleTimeDisplay(); }, S.TimeRemaining, "Ctrl+T toggles"),
+            new ToolStripSeparator(),
+            Item("Always on top", () => SetTopMost(!S.OnTop), S.OnTop, "Ctrl+A"),
+            size,
+            Item("EasyMove", ToggleEasyMove, S.EasyMove, "Ctrl+E"),
+            new ToolStripSeparator(),
+            Item("Repeat", ToggleRepeat, S.Repeat, "R"),
+            Item("Shuffle", ToggleShuffle, S.Shuffle, "S"),
+            Item("Manual playlist advance", () => S.ManualAdvance = !S.ManualAdvance, S.ManualAdvance)));
+
+        m.Items.Add(Sub("Playback",
+            Item("Previous", Prev, keys: "Z"),
+            Item("Play", Play, keys: "X"),
+            Item("Pause", Pause, keys: "C"),
+            Item("Stop", Stop, keys: "V"),
+            Item("Next", Next, keys: "B"),
+            new ToolStripSeparator(),
+            Item("Stop with fadeout", StopWithFade, keys: "Shift+V"),
+            Item("Stop after current", ToggleStopAfterCurrent, _stopAfterCurrent, "Ctrl+V"),
+            Item($"Back {S.SeekStep} seconds", () => SeekBy(-S.SeekStep), keys: "Left"),
+            Item($"Forward {S.SeekStep} seconds", () => SeekBy(S.SeekStep), keys: "Right"),
+            Item("Start of list", StartOfList, keys: "Ctrl+Z"),
+            Item("End of list", EndOfList, keys: "Ctrl+B"),
+            Item("10 tracks back", () => JumpTracks(-10), keys: "Num 1"),
+            Item("10 tracks forward", () => JumpTracks(10), keys: "Num 3"),
+            new ToolStripSeparator(),
+            Item("Jump to time...", JumpToTime, keys: "Ctrl+J"),
+            Item("Jump to file...", JumpToFile, keys: "J")));
+
+        var vis = new ToolStripMenuItem("Visualization");
+        FillVisMenu(vis.DropDownItems);
+        m.Items.Add(vis);
+        m.Items.Add(SkinsMenu());
+        m.Items.Add(new ToolStripSeparator());
+        m.Items.Add(Item("Exit", () => Main.Close(), keys: "Alt+F4"));
         m.Closed += (_, _) => owner.BeginInvoke(m.Dispose);
         m.Show(screen);
     }
@@ -685,6 +1076,7 @@ public sealed class App : IDisposable
         S.LibVisible = LibWin.Visible;
         S.LibW = LibWin.LW; S.LibH = LibWin.LH;
         S.Current = Pl.Current;
+        S.ResumeSeconds = Engine.State != PlayState.Stopped ? Engine.Position.TotalSeconds : 0;
         S.VisMode = Main.VisMode;
         S.Save();
         try { M3u.Save(AppPaths.PlaylistFile, Pl.Items); } catch { }
@@ -711,6 +1103,19 @@ public sealed class App : IDisposable
         Save(LibWin, "library.png");
         LibWin.ShowView(new ViewKey(ViewKind.Albums));
         Save(LibWin, "library-albums.png");
+        using (var prefs = new PreferencesWindow(this) { StartPosition = FormStartPosition.Manual, Location = new Point(-5000, 0) })
+        {
+            prefs.Show();
+            Application.DoEvents();
+            foreach (var page in new[] { "General", "Playback", "Titles", "Visualization", "Library", "File types", "Global hotkeys", "Skins" })
+            {
+                prefs.SelectPage(page);
+                Application.DoEvents();
+                using var bmp = new Bitmap(prefs.Width, prefs.Height);
+                prefs.DrawToBitmap(bmp, new Rectangle(0, 0, bmp.Width, bmp.Height));
+                bmp.Save(Path.Combine(dir, "prefs-" + page.Replace(' ', '-').ToLowerInvariant() + ".png"), System.Drawing.Imaging.ImageFormat.Png);
+            }
+        }
         Main.SetZoom(2.5);
         Save(Main, "main-zoom2.5.png");
         Main.Rescale();
@@ -719,6 +1124,10 @@ public sealed class App : IDisposable
     public void Dispose()
     {
         _timer?.Dispose();
+        _watchDelay?.Dispose();
+        foreach (var w in _watchers) w.Dispose();
+        _keys?.Dispose();
+        if (_tray != null) { _tray.Visible = false; _tray.Dispose(); }
         Engine.Dispose();
         _tags.Dispose();
         if (Skin != _baseSkin) Skin.Dispose();

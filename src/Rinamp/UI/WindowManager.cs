@@ -6,7 +6,8 @@ namespace Rinamp.UI;
 /// </summary>
 public sealed class WindowManager
 {
-    const int SnapDistance = 10;
+    /// <summary>How close windows pull together, in pixels; 0 = no snapping.</summary>
+    public int SnapDistance { get; set; } = 10;
     readonly List<SkinForm> _windows = new();
     SkinForm? _main;
     Point _startCursor, _startLoc;
@@ -87,6 +88,7 @@ public sealed class WindowManager
 
     Rectangle Snap(Rectangle r, SkinForm f)
     {
+        if (SnapDistance <= 0) return r;
         int bestX = SnapDistance + 1, bestY = SnapDistance + 1, dx = 0, dy = 0;
         void TryX(int d) { if (Math.Abs(d) < Math.Abs(bestX)) { bestX = d; dx = d; } }
         void TryY(int d) { if (Math.Abs(d) < Math.Abs(bestY)) { bestY = d; dy = d; } }
