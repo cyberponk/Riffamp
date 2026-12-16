@@ -39,6 +39,11 @@ static class Program
         }
 
         using var mutex = new Mutex(true, "Rinamp.SingleInstance.v1" + Core.AppPaths.InstanceTag, out bool first);
+        if (args.Any(SingleInstance.IsExit))
+        {
+            if (!first) SingleInstance.Send(args);
+            return 0;
+        }
         if (!first && !Core.Settings.Load().AllowMultiple)
         {
             SingleInstance.Send(args);
@@ -196,7 +201,10 @@ static class SingleInstance
     }
 
     /// <summary>"/ADD" (Winamp's switch): enqueue the files instead of playing them.</summary>
-    public static bool IsSwitch(string s) => s.Equals("/ADD", StringComparison.OrdinalIgnoreCase);
+    public static bool IsSwitch(string s) => s.Equals("/ADD", StringComparison.OrdinalIgnoreCase) || IsExit(s);
+
+    /// <summary>/EXIT: the running Rinamp saves everything and closes (run.cmd uses it before an update).</summary>
+    public static bool IsExit(string s) => s.Equals("/EXIT", StringComparison.OrdinalIgnoreCase);
 
     public static bool IsUrl(string s) =>
         s.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || s.StartsWith("https://", StringComparison.OrdinalIgnoreCase);

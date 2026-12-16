@@ -749,6 +749,7 @@ public sealed class App : IDisposable
         Main.BeginInvoke(() =>
         {
             var files = lines.Where(l => l != SingleInstance.ShowCommand).ToArray();
+            if (files.Any(SingleInstance.IsExit)) { Main.Close(); return; }
             bool enqueue = files.Length > 0 && SingleInstance.IsSwitch(files[0]);
             if (!enqueue)
             {
