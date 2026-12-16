@@ -56,13 +56,16 @@ Works now:
   internet streams (Ctrl+L)
 - Shuffled mix (right-click Shuffle on the main window): tick Liked music, each YouTube Music playlist,
   local music and each music folder, then Play shuffled mix; "Fewer switches" plays a few songs in a
-  row from each. Library > YouTube Music > Shuffle all YouTube Music. The songs to come show in the
-  library's Now playing list
+  row from each. Library > YouTube Music > Shuffle all YouTube Music. The library jumps to Now playing
+  at once ("Loading...") and the songs to come show there
+- Local music > Folders: click it for every song of your music folders (right-click: Add folder);
+  double-clicking a folder shows it and opens its subfolders, it doesn't start playing
 - The library's search box searches the list that is open (a folder, a playlist, an album...); type
   `?` or click ? for its commands (artist:"", album:"", track:"", year:1990-1999) as a menu
 - YouTube Music: Discover new music shows the home page's sections as buttons left of Now Playing;
   the Playlists group opens every song of your (shown) playlists, and plays or shuffles them all
-  (right-click it); subscribed artists are read page by page, their albums oldest first. When a
+  (right-click it); Artists does the same with every song of the artists you follow (double-click or
+  the arrow opens the list); subscribed artists are read page by page, their albums oldest first. When a
   YouTube Music list is open or its song plays, the box above the tree is YouTube Music's (refresh,
   New playlist, Shuffle all, Account)
 - Radio (Radio Browser's free directory, as in Soranix, no account): Search radio by name, genre or

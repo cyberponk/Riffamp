@@ -347,6 +347,7 @@ public static class YtMusic
         for (; pages < 60; pages++)
         {
             using var doc = await Post("browse", body, ct);
+            if (pages == 0 && ArtistsDump != null) try { File.WriteAllText(ArtistsDump, doc.RootElement.GetRawText()); } catch { }
             int before = list.Count;
             // rows (a list) or covers (a grid): each links to the artist's page
             foreach (var r in Walk(doc.RootElement, "musicResponsiveListItemRenderer").Concat(Walk(doc.RootElement, "musicTwoRowItemRenderer")))
@@ -443,6 +444,25 @@ public static class YtMusic
         var seen = new HashSet<string>();
         return parts.SelectMany(p => p).Where(t => seen.Add(t.Path)).ToList();
     }
+
+    /// <summary>Every song of these artists (their song lists, 3 at a time), each once.</summary>
+    public static async Task<List<Track>> ArtistsSongs(IEnumerable<string> ids, CancellationToken ct)
+    {
+        var all = ids.ToList();
+        var parts = new List<Track>[all.Count];
+        using var three = new SemaphoreSlim(3);
+        await Task.WhenAll(all.Select(async (id, i) =>
+        {
+            await three.WaitAsync(ct);
+            try { parts[i] = await ArtistSongs(id, ct); } catch { parts[i] = new(); }
+            finally { three.Release(); }
+        }));
+        var seen = new HashSet<string>();
+        return parts.SelectMany(p => p).Where(t => seen.Add(t.Path)).ToList();
+    }
+
+    /// <summary>Where the subscribed-artists page is saved for a look (set by the app: its own data folder).</summary>
+    public static string? ArtistsDump;
 
     /// <summary>The first artist a search finds (their channel id), or null.</summary>
     public static async Task<string?> FindArtist(string query, CancellationToken ct)
@@ -720,6 +740,11 @@ public static class YtMusic
         for (int attempt = 1; ; attempt++)
         {
             try { return await Yt.Videos.Streams.GetManifestAsync(videoId); }
+            catch (YoutubeExplode.Exceptions.YoutubeExplodeException ex) when (attempt >= 2 && ex.Message.Contains("cipher", StringComparison.OrdinalIgnoreCase))
+            {
+                // YouTube changed its web player: YoutubeExplode (the part that fetches songs) needs an update
+                throw new InvalidOperationException("YouTube changed its player; songs can't be fetched until Rinamp's YouTube reader (YoutubeExplode) is updated", ex);
+            }
             catch (Exception ex) when (attempt < 4 && ex is HttpRequestException or YoutubeExplode.Exceptions.YoutubeExplodeException
                                        && ex is not YoutubeExplode.Exceptions.VideoUnavailableException)
             {

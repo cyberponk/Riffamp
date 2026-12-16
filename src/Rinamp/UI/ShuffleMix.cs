@@ -99,7 +99,10 @@ static class ShuffleMix
         if (_busy) { app.ShowNote("Already gathering songs...", 2000); return; }
         _busy = true;
         var ui = app.Main;
-        void Say(string t) => ui.BeginInvoke(() => app.ShowNote(t, 4000));
+        // Now playing shows at once, saying what is being read
+        app.LibWin.SetQueueLoading("Loading...");
+        void Say(string t) => ui.BeginInvoke(() => { app.ShowNote(t, 4000); app.LibWin.SetQueueLoading("Loading... " + t); });
+        void Done() => ui.BeginInvoke(() => app.LibWin.SetQueueLoading(null));
         // the local songs now, on this thread (the library belongs to it)
         var localSongs = !local ? new List<Track>() : app.Library.Tracks
             .Where(t => !dirOff.Any(d => t.Dir.StartsWith(d.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))).ToList();
@@ -137,6 +140,7 @@ static class ShuffleMix
                 var mix = Order(lists, runs);
                 ui.BeginInvoke(() =>
                 {
+                    app.LibWin.SetQueueLoading(null);
                     if (mix.Count == 0) { app.ShowNote("Nothing to shuffle: sign in to YouTube Music or add a music folder (right-click Shuffle)", 4000); return; }
                     app.PlayTracks(mix, 0);
                     // the mix shows in the library, as the list playing
@@ -145,7 +149,7 @@ static class ShuffleMix
                     app.ShowNote($"{title}: {mix.Count:N0} songs" + (total > mix.Count ? $" (a random {Max:N0} of {total:N0})" : ""), 4000);
                 });
             }
-            catch (Exception ex) { Say("Could not gather songs: " + ex.Message); }
+            catch (Exception ex) { Say("Could not gather songs: " + ex.Message); Done(); }
             finally { _busy = false; }
         });
     }

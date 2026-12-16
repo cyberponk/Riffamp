@@ -175,7 +175,7 @@ public sealed class LibraryWindow : SkinForm
         Controls.Add(_search);
 
         var s = app.S;
-        if (Enum.TryParse<ViewKind>(s.LibView, out var k) && k is not (ViewKind.Search or ViewKind.YtSearch or ViewKind.RadioSearch) && (k is not (ViewKind.YtLiked or ViewKind.YtPlaylist or ViewKind.YtArtist or ViewKind.YtAlbum or ViewKind.YtAllPlaylists) || YtAccount.SignedIn)) _key = new ViewKey(k, s.LibViewArg ?? "");
+        if (Enum.TryParse<ViewKind>(s.LibView, out var k) && k is not (ViewKind.Search or ViewKind.YtSearch or ViewKind.RadioSearch) && (k is not (ViewKind.YtLiked or ViewKind.YtPlaylist or ViewKind.YtArtist or ViewKind.YtAlbum or ViewKind.YtAllPlaylists or ViewKind.YtAllArtists) || YtAccount.SignedIn)) _key = new ViewKey(k, s.LibViewArg ?? "");
         if (_key.Kind == ViewKind.Playlist && !MyPlaylists.Exists(_key.Arg)) _key = new ViewKey(ViewKind.AllSongs);
         LoadSort();
         SetLogicalSize(Math.Max(MinW, s.LibW), Math.Max(MinH, s.LibH));
@@ -242,13 +242,29 @@ public sealed class LibraryWindow : SkinForm
 
     IReadOnlyList<Track> ListFor(ViewKey key) => key.Kind switch
     {
-        ViewKind.Queue => App.QueueTracks(),
+        ViewKind.Queue => _queueLoading != null ? Array.Empty<Track>() : App.QueueTracks(),
         ViewKind.Playlist => MyPlaylists.Tracks(key.Arg, App.Library),
         _ when IsYt(key.Kind) => _yt.TryGetValue(DataKey(key), out var found) ? YtFiltered(key, found) : Array.Empty<Track>(),
         ViewKind.RadioFavs => App.S.RadioFavs.Select(st => RadioBrowser.TrackOf(st)).ToList(),
         _ when IsRadio(key.Kind) => _yt.TryGetValue(DataKey(key), out var stations) ? stations : Array.Empty<Track>(),
         _ => Array.Empty<Track>(),
     };
+
+    // ---- Now playing while a shuffled mix is gathered: empty, saying so
+    string? _queueLoading;
+
+    /// <summary>Shows Now playing at once with <paramref name="msg"/> (null: the list again).</summary>
+    public void SetQueueLoading(string? msg)
+    {
+        bool was = _queueLoading != null;
+        _queueLoading = msg;
+        if (msg != null && !was)
+        {
+            if (!Visible) App.ToggleLibrary();
+            Navigate(new ViewKey(ViewKind.Queue));
+        }
+        else if (_key.Kind == ViewKind.Queue) Rebuild(keepScroll: msg != null);
+    }
 
     // ---------------------------------------------------------------- Radio (Radio Browser, as in Soranix)
 
@@ -312,7 +328,7 @@ public sealed class LibraryWindow : SkinForm
 
     // ---------------------------------------------------------------- YouTube Music
 
-    static bool IsYt(ViewKind k) => k is ViewKind.YtSearch or ViewKind.YtDiscover or ViewKind.YtLiked or ViewKind.YtPlaylist or ViewKind.YtArtist or ViewKind.YtAlbum or ViewKind.YtAllPlaylists;
+    static bool IsYt(ViewKind k) => k is ViewKind.YtSearch or ViewKind.YtDiscover or ViewKind.YtLiked or ViewKind.YtPlaylist or ViewKind.YtArtist or ViewKind.YtAlbum or ViewKind.YtAllPlaylists or ViewKind.YtAllArtists;
 
     // Soranix's All / Songs / Videos buttons: a search asks YouTube Music for that kind, other lists are filtered here
     string _ytFilter = "all";
@@ -354,12 +370,15 @@ public sealed class LibraryWindow : SkinForm
         Invalidate();
         var ct = CancellationToken.None;
         var myLists = YtPlaylists(App.S).Where(p => !App.S.YtHidden.Contains(p.id)).Select(p => p.id).ToList();
+        var myArtists = YtArtists(App.S).Select(a => a.id).ToList();
+        if (view.Kind == ViewKind.YtAllArtists && myArtists.Count == 0) { _ytBusy.Remove(key); YtLoadArtists(); return; }   // (the list first: it loads them after)
         // (on the thread pool: nothing waits for this window's thread)
         Task<List<Track>> task = Task.Run(() => view.Kind switch
         {
             ViewKind.YtSearch => YtMusic.Search(view.Arg, _ytFilter, ct),
             ViewKind.YtDiscover => YtDiscoverSongs(view.Arg, ct),
             ViewKind.YtAllPlaylists => YtMusic.PlaylistsSongs(myLists, ct),
+            ViewKind.YtAllArtists => YtMusic.ArtistsSongs(myArtists, ct),
             ViewKind.YtLiked => YtMusic.Liked(ct),
             ViewKind.YtArtist => YtMusic.ArtistSongs(view.Arg, ct),
             ViewKind.YtAlbum => YtMusic.AlbumSongs(view.Arg, ct),
@@ -493,9 +512,11 @@ public sealed class LibraryWindow : SkinForm
     }
 
     /// <summary>Every song of your (shown) playlists, played; shuffled if asked or if Shuffle is on.</summary>
-    void YtPlayAllPlaylists(bool shuffle)
+    void YtPlayAllPlaylists(bool shuffle) => YtPlayAll(new ViewKey(ViewKind.YtAllPlaylists), shuffle, "Reading your playlists...");
+
+    /// <summary>Every song of a YouTube Music list that gathers others (all playlists, all artists), played; shuffled if asked or if Shuffle is on.</summary>
+    void YtPlayAll(ViewKey key, bool shuffle, string reading)
     {
-        var key = new ViewKey(ViewKind.YtAllPlaylists);
         Navigate(key);
         void Go()
         {
@@ -505,7 +526,7 @@ public sealed class LibraryWindow : SkinForm
             else App.PlayTracks(list, App.S.Shuffle ? Random.Shared.Next(list.Count) : 0);
         }
         if (_yt.ContainsKey(key)) { Go(); return; }
-        Flash("Reading your playlists...");
+        Flash(reading);
         void Wait() { if (_ytBusy.Contains(key)) BeginInvoke(async () => { await Task.Delay(300); Wait(); }); else Go(); }
         Wait();
     }
@@ -626,7 +647,7 @@ public sealed class LibraryWindow : SkinForm
             foreach (var p in pls) list.Add(new TItem(TK.Item, p, 1, new ViewKey(ViewKind.Playlist, p), Playlist: p));
             list.Add(new TItem(TK.Action, "+ New playlist...", 1, Action: "newpl"));
 
-            list.Add(new TItem(TK.Group, s.LibraryFolders.Count > 0 ? $"Folders ({s.LibraryFolders.Count})" : "Folders", 1));
+            list.Add(new TItem(TK.Group, s.LibraryFolders.Count > 0 ? $"Folders ({s.LibraryFolders.Count})" : "Folders", 1, new ViewKey(ViewKind.Folder, ""), Action: "folders"));
             if (_tree is { Roots.Count: > 0 })
             {
                 void Add(FolderTree.Node n, int level)
@@ -654,7 +675,7 @@ public sealed class LibraryWindow : SkinForm
                 list.Add(new TItem(TK.Item, "Liked music", 1, new ViewKey(ViewKind.YtLiked), Other: true));
                 list.Add(new TItem(TK.Action, "Shuffle all YouTube Music", 1, Action: "ytshuffle"));
                 var artists = YtArtists(s);
-                list.Add(new TItem(TK.Item, artists.Count > 0 ? $"Artists ({artists.Count})" : "Artists", 1, Other: true, Exp: "ytartists"));
+                list.Add(new TItem(TK.Item, artists.Count > 0 ? $"Artists ({artists.Count})" : "Artists", 1, new ViewKey(ViewKind.YtAllArtists), Other: true, Exp: "ytartists"));
                 if (IsOpen("ytartists"))
                 {
                     if (artists.Count == 0)
@@ -736,7 +757,12 @@ public sealed class LibraryWindow : SkinForm
             {
                 _ytArtistsBusy = false;
                 if (t.IsFaulted) Flash("Could not get your artists: " + t.Exception!.GetBaseException().Message);
-                else App.S.YtArtists = t.Result.Select(a => a.id + "\t" + a.name).ToList();
+                else
+                {
+                    App.S.YtArtists = t.Result.Select(a => a.id + "\t" + a.name).ToList();
+                    _yt.Remove(new ViewKey(ViewKind.YtAllArtists));   // (their songs: read again for the new list)
+                    if (_key.Kind == ViewKind.YtAllArtists) YtLoad(_key);
+                }
                 BuildSide(); ClampScroll(); Invalidate();
             });
         }, TaskScheduler.Default);
@@ -1482,6 +1508,7 @@ public sealed class LibraryWindow : SkinForm
         {
             string msg = App.S.LibraryFolders.Count == 0 && IsLibraryList ? "Add a music folder to see your songs here."
                 : App.Library.Scanning && IsLibraryList ? "Looking for your music..."
+                : _key.Kind == ViewKind.Queue && _queueLoading != null ? _queueLoading
                 : _key.Kind == ViewKind.RadioFavs ? "No favorite stations yet: right-click a station → Add to favorite stations."
                 : IsRadio(_key.Kind) ? (_ytBusy.Contains(DataKey(_key)) ? "Looking for stations..."
                     : _ytError.TryGetValue(DataKey(_key), out var rerr) ? "Could not reach Radio Browser: " + rerr + "  (F5 tries again)"
@@ -1835,13 +1862,14 @@ public sealed class LibraryWindow : SkinForm
         {
             ToggleExpand(ek);
             if (arrowClick || it.Key == null) return;
+            if (dbl) { if (it.Key is { } ek2 && ek2 != _key) Navigate(ek2); return; }   // (a double-click opens or closes it, nothing plays)
         }
         if (it.Key is { Kind: ViewKind.YtSearch }) { OpenYtSearch(); return; }
         if (it.Key is { Kind: ViewKind.RadioSearch }) { OpenRadioSearch(); return; }
         if (it.Key is { } k)
         {
             Navigate(k);
-            if (dbl && k.Kind != ViewKind.Queue && _view?.Songs is { Count: > 0 } songs) App.PlayTracks(songs, 0);
+            if (dbl && k.Kind is not (ViewKind.Queue or ViewKind.Folder) && _view?.Songs is { Count: > 0 } songs) App.PlayTracks(songs, 0);
         }
     }
 
@@ -2256,9 +2284,20 @@ public sealed class LibraryWindow : SkinForm
             m.Items.Add(new ToolStripMenuItem("Show hidden", null, (_, _) => { App.S.YtShowHidden = !App.S.YtShowHidden; BuildSide(); Invalidate(); }) { Checked = App.S.YtShowHidden });
             m.Items.Add(Mi("Get the list again", YtRefreshPlaylists));
         }
+        else if (it.Action == "folders")
+        {
+            m.Items.Add(Mi("Open (all their songs)", () => Navigate(new ViewKey(ViewKind.Folder, ""))));
+            m.Items.Add(Mi("Add folder...", () => App.AddLibraryFolderDialog(this)));
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add(Mi("Rescan music folders", () => App.RescanLibrary(), "F5"));
+        }
         else if (it.Exp == "ytartists")
         {
-            m.Items.Add(Mi(IsOpen("ytartists") ? "Close" : "Open", () => ToggleExpand("ytartists")));
+            m.Items.Add(Mi("Show all their songs", () => Navigate(new ViewKey(ViewKind.YtAllArtists))));
+            m.Items.Add(Mi("Play all", () => YtPlayAll(new ViewKey(ViewKind.YtAllArtists), false, "Reading your artists' songs...")));
+            m.Items.Add(Mi("Shuffle play all", () => YtPlayAll(new ViewKey(ViewKind.YtAllArtists), true, "Reading your artists' songs...")));
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add(Mi(IsOpen("ytartists") ? "Close the list" : "Open the list", () => ToggleExpand("ytartists")));
             m.Items.Add(Mi("Get the list again", YtLoadArtists));
         }
         else if (it.Key is { Kind: ViewKind.YtArtist or ViewKind.YtAlbum } yak)

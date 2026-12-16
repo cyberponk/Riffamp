@@ -86,6 +86,7 @@ public sealed class App : IDisposable
         EqWin = new EqWindow(this);
         Core.YouTube.YtAccount.Load();
         Core.Radio.RadioBrowser.Remember(S.RadioFavs);
+        Core.YouTube.YtMusic.ArtistsDump = Path.Combine(AppPaths.DataDir, "Cache", "yt-artists-page.json");
         Core.YouTube.YtMusic.Diag = m => LogError("youtube: " + m);   // (pages of subscribed artists: for problems seen only signed in)
         LibWin = new LibraryWindow(this);
         NpWin = new NowPlayingWindow(this);

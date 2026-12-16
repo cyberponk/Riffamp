@@ -5,7 +5,7 @@ namespace Rinamp.Core.Library;
 public enum ViewKind
 {
     AllSongs, Albums, Artists, Genres, Years, RecentlyAdded, MostPlayed, RecentlyPlayed, Favorites,
-    Folder, Album, Artist, Genre, Year, Search, Queue, Playlist, YtSearch, YtDiscover, YtLiked, YtPlaylist, YtArtist, YtAlbum, YtAllPlaylists,
+    Folder, Album, Artist, Genre, Year, Search, Queue, Playlist, YtSearch, YtDiscover, YtLiked, YtPlaylist, YtArtist, YtAlbum, YtAllPlaylists, YtAllArtists,
     RadioSearch, RadioShelf, RadioFavs,
 }
 
@@ -289,6 +289,8 @@ public static class LibraryViews
                 return Songs(key, "Album", list.ToList(), sort, desc, null, ai);
             case ViewKind.YtAllPlaylists:
                 return Songs(key, "All my playlists", list.ToList(), sort, desc, null, ai);
+            case ViewKind.YtAllArtists:
+                return Songs(key, "All my artists", list.ToList(), sort, desc, null, ai);
             case ViewKind.RadioSearch:
                 return Songs(key, key.Arg.Length > 0 ? $"Radio: {key.Arg}" : "Search radio", list.ToList(), sort, desc, null, ai);
             case ViewKind.RadioShelf:
@@ -298,6 +300,8 @@ public static class LibraryViews
             case ViewKind.Folder:
             {
                 var root = key.Arg.TrimEnd('\\', '/');
+                if (root.Length == 0)   // the Folders group: every music folder's songs
+                    return Songs(key, "All folders", all.ToList(), sort, desc, ByPath, ai);
                 var songs = all.Where(t => IsUnder(t.Dir, root)).ToList();
                 return Songs(key, Path.GetFileName(root) is { Length: > 0 } n ? n : root, songs, sort, desc, ByPath, ai);
             }
