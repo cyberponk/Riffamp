@@ -45,6 +45,21 @@ static class Program
             return 0;
         }
 
+        // Debug helper: the YouTube Music sign-in window for 15 s, nothing kept (Rinamp --ytsignin)
+        if (args.Length >= 1 && args[0] == "--ytsignin")
+        {
+            ApplicationConfiguration.Initialize();
+            using var app = new App(Array.Empty<string>(), forRender: true);
+            var w = new UI.YtSignInWindow(app, fresh: false);
+            var t = new System.Windows.Forms.Timer { Interval = 15000 };
+            t.Tick += (_, _) => { t.Stop(); w.Close(); };
+            w.FormClosed += (_, _) => Application.ExitThread();
+            w.Show();
+            t.Start();
+            Application.Run();
+            return 0;
+        }
+
         using var mutex = new Mutex(true, "Rinamp.SingleInstance.v1" + Core.AppPaths.InstanceTag, out bool first);
         if (args.Any(SingleInstance.IsExit))
         {
@@ -72,6 +87,13 @@ static class Program
         try
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
+            if (words == "discover")
+            {
+                var d = Core.YouTube.YtMusic.Discover(default).GetAwaiter().GetResult();
+                log.WriteLine($"discover: {d.Count} songs in {sw.ElapsedMilliseconds} ms");
+                foreach (var t in d.Take(8)) log.WriteLine($"  {t.Path} | {t.Title} | {t.Artist} | {t.Album} | {t.DurationMs / 1000}s");
+                return;
+            }
             var list = Core.YouTube.YtMusic.SearchSongs(words, default).GetAwaiter().GetResult();
             log.WriteLine($"search: {list.Count} songs in {sw.ElapsedMilliseconds} ms");
             foreach (var t in list.Take(5)) log.WriteLine($"  {t.Path} | {t.Title} | {t.Artist} | {t.Album} | {t.DurationMs / 1000}s | {Core.YouTube.YtMusic.CoverUrl(Core.YouTube.YtMusic.IdOf(t.Path)!)}");

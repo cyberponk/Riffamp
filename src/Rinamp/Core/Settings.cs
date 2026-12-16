@@ -56,6 +56,10 @@ public sealed class Settings
     public bool NpCover { get; set; } = true;
     public bool NpLyrics { get; set; } = true;
     public bool NpVideo { get; set; }
+    /// <summary>Signed out of YouTube Music: the next sign-in starts without the old Google cookies.</summary>
+    public bool YtForget { get; set; }
+    /// <summary>Your YouTube Music playlists, "id\tname", so the library lists them at once.</summary>
+    public List<string> YtPlaylists { get; set; } = new();
     public bool VideoVisible { get; set; }
     public int VideoX { get; set; } = int.MinValue;
     public int VideoY { get; set; } = int.MinValue;

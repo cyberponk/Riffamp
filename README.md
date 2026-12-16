@@ -31,6 +31,10 @@ Works now:
   YouTube Music links open too (Ctrl+L or on the command line). Each song's audio is fetched in under
   a second into a 500 MB cache (`Cache\YouTube`), and the next one is fetched while one plays; lyrics
   come from LRCLIB as for local songs
+- YouTube Music in the library: Discover new music (YouTube Music's home page: picked for you when
+  signed in, popular mixes otherwise); Sign in to YouTube Music (Google's own page in a WebView2 window
+  that closes when you're in) for Liked music and your playlists; F5 gets a list again. The sign-in is
+  kept encrypted for your Windows user only (`youtube-signin.dat`); Sign out deletes it
 - Videos of YouTube songs: the Video window (Alt+V; double-click for full screen) or the Now Playing
   window's Video tab. Rinamp plays the sound and keeps the silent video in step with it, in Windows' Edge
   WebView2 engine (no YouTube player, no ads). The engine runs only while a video shows (about 130 MB
@@ -38,7 +42,7 @@ Works now:
 - Local files: MP3, M4A/AAC, FLAC, OGG Vorbis, WAV, WMA, AIFF; internet streams (Ctrl+L)
 - 10-band equalizer with preamp and presets; volume and balance; spectrum analyzer and oscilloscope
 
-Next: YouTube Music sign-in (liked songs, playlists) and Discover · Radio, Plex, Navidrome, SoundCloud.
+Next: Radio, Plex, Navidrome, SoundCloud.
 
 ## Keys
 

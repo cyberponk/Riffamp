@@ -84,6 +84,7 @@ public sealed class App : IDisposable
 
         Main = new MainWindow(this);
         EqWin = new EqWindow(this);
+        Core.YouTube.YtAccount.Load();
         LibWin = new LibraryWindow(this);
         NpWin = new NowPlayingWindow(this);
         VideoWin = new VideoWindow(this);
@@ -124,6 +125,7 @@ public sealed class App : IDisposable
                 PlayIndex(Pl.Current, countPlay: false, startAt: S.ResumeSeconds > 1 ? TimeSpan.FromSeconds(S.ResumeSeconds) : null);
             }
             if (S.LibScanOnStart && S.LibraryFolders.Count > 0) RescanLibrary();
+            LibWin.YtStartup();
         };
         Main.Resize += (_, _) =>
         {
@@ -1329,8 +1331,8 @@ public sealed class App : IDisposable
         Save(LibWin, "library.png");
         if (Environment.GetEnvironmentVariable("RINAMP_RENDER_YT") is { Length: > 0 } ytq)
         {
-            var found = Task.Run(() => Core.YouTube.YtMusic.SearchSongs(ytq, CancellationToken.None)).Result;
-            LibWin.ShowYtResults(ytq, found);
+            if (ytq == "discover") LibWin.ShowYtDiscover(Task.Run(() => Core.YouTube.YtMusic.Discover(CancellationToken.None)).Result);
+            else LibWin.ShowYtResults(ytq, Task.Run(() => Core.YouTube.YtMusic.SearchSongs(ytq, CancellationToken.None)).Result);
             Save(LibWin, "library-yt.png");
         }
         LibWin.ShowView(new ViewKey(ViewKind.Albums));

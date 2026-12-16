@@ -21,8 +21,6 @@ public sealed class VideoView : Panel
     int _seq, _retries;
     readonly System.Windows.Forms.Timer _sync;
 
-    static Task<CoreWebView2Environment>? _env;
-
     public VideoView(App app)
     {
         _app = app;
@@ -82,9 +80,7 @@ public sealed class VideoView : Panel
         _starting = true;
         try
         {
-            _env ??= CoreWebView2Environment.CreateAsync(null, Path.Combine(AppPaths.DataDir, "WebView2"),
-                new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required --renderer-process-limit=1 --disable-background-networking --disable-component-update --disable-extensions --disable-sync --disable-features=Translate,msSmartScreenProtection,msEdgeShoppingAssistant,SpareRendererForSitePerProcess"));
-            var env = await _env;
+            var env = await WebEnv.Get();
             if (IsDisposed) return;
             _web = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.Black, Visible = Note.Length == 0 };
             Controls.Add(_web);
@@ -108,6 +104,7 @@ public sealed class VideoView : Panel
         catch (Exception ex)
         {
             App.LogError("video: " + ex);
+            WebEnv.Reset();
             _web?.Dispose(); _web = null;
             SetNote(ex is WebView2RuntimeNotFoundException
                 ? "Videos need Microsoft Edge WebView2, which is part of Windows 11 (get it from microsoft.com/edge/webview2)."

@@ -1,6 +1,8 @@
 using Rinamp.Core;
 using Rinamp.Core.Library;
 
+using Rinamp.Core.YouTube;
+
 namespace Rinamp.UI;
 
 /// <summary>
@@ -164,7 +166,7 @@ public sealed class LibraryWindow : SkinForm
         Controls.Add(_search);
 
         var s = app.S;
-        if (Enum.TryParse<ViewKind>(s.LibView, out var k) && k is not (ViewKind.Search or ViewKind.YtSearch)) _key = new ViewKey(k, s.LibViewArg ?? "");
+        if (Enum.TryParse<ViewKind>(s.LibView, out var k) && k is not (ViewKind.Search or ViewKind.YtSearch) && (k is not (ViewKind.YtLiked or ViewKind.YtPlaylist) || YtAccount.SignedIn)) _key = new ViewKey(k, s.LibViewArg ?? "");
         if (_key.Kind == ViewKind.Playlist && !MyPlaylists.Exists(_key.Arg)) _key = new ViewKey(ViewKind.AllSongs);
         LoadSort();
         SetLogicalSize(Math.Max(MinW, s.LibW), Math.Max(MinH, s.LibH));
@@ -221,16 +223,47 @@ public sealed class LibraryWindow : SkinForm
     {
         ViewKind.Queue => App.QueueTracks(),
         ViewKind.Playlist => MyPlaylists.Tracks(key.Arg, App.Library),
-        ViewKind.YtSearch => _yt.TryGetValue(key.Arg, out var found) ? found : Array.Empty<Track>(),
+        _ when IsYt(key.Kind) => _yt.TryGetValue(key, out var found) ? found : Array.Empty<Track>(),
         _ => Array.Empty<Track>(),
     };
 
     // ---------------------------------------------------------------- YouTube Music
 
-    readonly Dictionary<string, List<Track>> _yt = new(StringComparer.OrdinalIgnoreCase);   // searches done, by their words
+    static bool IsYt(ViewKind k) => k is ViewKind.YtSearch or ViewKind.YtDiscover or ViewKind.YtLiked or ViewKind.YtPlaylist;
+
+    readonly Dictionary<ViewKey, List<Track>> _yt = new();         // lists got, by view
+    readonly HashSet<ViewKey> _ytBusy = new();
+    readonly Dictionary<ViewKey, string> _ytError = new();
     string _ytLast = "";
-    string? _ytBusy, _ytError;
-    CancellationTokenSource? _ytCts;
+
+    /// <summary>Gets a YouTube Music list (once; again with <paramref name="refresh"/>) and shows it when it comes.</summary>
+    void YtLoad(ViewKey key, bool refresh = false)
+    {
+        if (key.Kind == ViewKind.YtSearch && key.Arg.Length == 0) return;
+        if (_ytBusy.Contains(key) || !refresh && _yt.ContainsKey(key)) return;
+        _ytBusy.Add(key);
+        _ytError.Remove(key);
+        Invalidate();
+        var ct = CancellationToken.None;
+        Task<List<Track>> task = key.Kind switch
+        {
+            ViewKind.YtSearch => YtMusic.SearchSongs(key.Arg, ct),
+            ViewKind.YtDiscover => YtMusic.Discover(ct),
+            ViewKind.YtLiked => YtMusic.Liked(ct),
+            _ => YtMusic.Playlist(key.Arg, ct),
+        };
+        task.ContinueWith(t =>
+        {
+            if (IsDisposed) return;
+            BeginInvoke(() =>
+            {
+                _ytBusy.Remove(key);
+                if (t.IsFaulted) _ytError[key] = t.Exception!.GetBaseException().Message;
+                else _yt[key] = t.Result;
+                if (_key == key) Rebuild(keepScroll: refresh); else Invalidate();
+            });
+        }, TaskScheduler.Default);
+    }
 
     /// <summary>Searches YouTube Music for songs and shows them (searched once per words).</summary>
     void YtSearch(string q)
@@ -238,31 +271,19 @@ public sealed class LibraryWindow : SkinForm
         _ytLast = q;
         var key = new ViewKey(ViewKind.YtSearch, q);
         if (_key != key) Navigate(key); else Rebuild(keepScroll: true);
-        if (q.Length == 0 || _yt.ContainsKey(q)) return;
-        _ytCts?.Cancel();
-        _ytCts = new CancellationTokenSource();
-        var ct = _ytCts.Token;
-        _ytBusy = q;
-        _ytError = null;
-        Invalidate();
-        Core.YouTube.YtMusic.SearchSongs(q, ct).ContinueWith(t =>
-        {
-            if (ct.IsCancellationRequested || IsDisposed) return;
-            BeginInvoke(() =>
-            {
-                if (ct.IsCancellationRequested) return;
-                _ytBusy = null;
-                if (t.IsFaulted) _ytError = t.Exception!.GetBaseException().Message;
-                else _yt[q] = t.Result;
-                if (_key.Kind == ViewKind.YtSearch && _key.Arg == q) Rebuild(); else Invalidate();
-            });
-        }, TaskScheduler.Default);
+    }
+
+    /// <summary>For --render: shows Discover got elsewhere.</summary>
+    public void ShowYtDiscover(List<Track> found)
+    {
+        _yt[new ViewKey(ViewKind.YtDiscover)] = found;
+        Navigate(new ViewKey(ViewKind.YtDiscover));
     }
 
     /// <summary>For --render: shows search results got elsewhere.</summary>
     public void ShowYtResults(string q, List<Track> found)
     {
-        _yt[q] = found;
+        _yt[new ViewKey(ViewKind.YtSearch, q)] = found;
         _search.Text = q; _searchTimer.Stop();
         YtSearch(q);
     }
@@ -276,10 +297,57 @@ public sealed class LibraryWindow : SkinForm
         _search.SelectAll();
     }
 
+    static List<(string id, string name)> YtPlaylists(Settings s) =>
+        s.YtPlaylists.Select(x => x.Split('\t', 2)).Where(x => x.Length == 2).Select(x => (x[0], x[1])).ToList();
+
+    /// <summary>Your playlists from YouTube Music, for the tree (kept in the settings for the next start).</summary>
+    void YtRefreshPlaylists()
+    {
+        if (!YtAccount.SignedIn) return;
+        YtMusic.Playlists(CancellationToken.None).ContinueWith(t =>
+        {
+            if (IsDisposed || t.IsFaulted) return;
+            BeginInvoke(() =>
+            {
+                App.S.YtPlaylists = t.Result.Select(p => p.id + "\t" + p.name).ToList();
+                BuildSide();
+                Invalidate();
+            });
+        }, TaskScheduler.Default);
+    }
+
+    /// <summary>At start, signed in: your playlists' names may have changed on YouTube Music.</summary>
+    public void YtStartup() => YtRefreshPlaylists();
+
+    void YtSignIn()
+    {
+        using var w = new YtSignInWindow(App, App.S.YtForget);
+        if (w.ShowDialog(this) != DialogResult.OK) return;
+        Flash(YtAccount.Name.Length > 0 ? $"Signed in to YouTube Music as {YtAccount.Name}" : "Signed in to YouTube Music");
+        _yt.Remove(new ViewKey(ViewKind.YtDiscover));   // picked for you now
+        YtRefreshPlaylists();
+        Navigate(new ViewKey(ViewKind.YtLiked));
+    }
+
+    void YtSignOut()
+    {
+        var who = YtAccount.Name.Length > 0 ? $" ({YtAccount.Name})" : "";
+        if (MessageBox.Show(this, $"Sign out of YouTube Music{who}?\n\nRinamp forgets this Google sign-in; you can sign in again from the library.",
+                "Sign out", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+        YtAccount.SignOut();
+        App.S.YtForget = true;
+        App.S.YtPlaylists.Clear();
+        foreach (var k in _yt.Keys.Where(k => k.Kind is ViewKind.YtLiked or ViewKind.YtPlaylist or ViewKind.YtDiscover).ToList()) _yt.Remove(k);
+        if (_key.Kind is ViewKind.YtLiked or ViewKind.YtPlaylist) Navigate(new ViewKey(ViewKind.YtDiscover), push: false);
+        else { BuildSide(); Invalidate(); }
+        Flash("Signed out of YouTube Music");
+    }
+
     public void Rebuild(bool keepScroll = false)
     {
         _tree ??= FolderTree.Build(App.S.LibraryFolders, App.Library.Tracks);
         _view = LibraryViews.Build(App.Library, _key, ListFor(_key), _sort, _desc);
+        if (_key.Kind == ViewKind.YtPlaylist && YtPlaylists(App.S).FirstOrDefault(p => p.id == _key.Arg).name is { } plName) _view.Title = plName;
         if (!keepScroll) { _top = 0; _sel.Clear(); _focus = _anchor = -1; }
         else
         {
@@ -341,9 +409,24 @@ public sealed class LibraryWindow : SkinForm
         {
             list.Add(new TItem(TK.Group, "Find music", 1));
             list.Add(new TItem(TK.Item, "Search YouTube Music", 1, new ViewKey(ViewKind.YtSearch, _ytLast), Other: true));
-            list.Add(new TItem(TK.Action, "Discover new music", 1, Action: "ytm", Other: true));
-            list.Add(new TItem(TK.Group, "Your library", 1));
-            list.Add(new TItem(TK.Action, "Sign in to YouTube Music", 1, Action: "ytm", Other: true));
+            list.Add(new TItem(TK.Item, "Discover new music", 1, new ViewKey(ViewKind.YtDiscover), Other: true));
+            if (YtAccount.SignedIn)
+            {
+                list.Add(new TItem(TK.Group, "Your library", 1));
+                list.Add(new TItem(TK.Item, "Liked music", 1, new ViewKey(ViewKind.YtLiked), Other: true));
+                var pls = YtPlaylists(s);
+                if (pls.Count > 0)
+                {
+                    list.Add(new TItem(TK.Group, $"Playlists ({pls.Count})", 1));
+                    foreach (var (id, name) in pls) list.Add(new TItem(TK.Item, name, 1, new ViewKey(ViewKind.YtPlaylist, id), Other: true));
+                }
+                list.Add(new TItem(TK.Action, YtAccount.Name.Length > 0 ? $"Sign out ({YtAccount.Name})" : "Sign out", 1, Action: "ytout", Other: true));
+            }
+            else
+            {
+                list.Add(new TItem(TK.Group, "Your library", 1));
+                list.Add(new TItem(TK.Action, "Sign in to YouTube Music", 1, Action: "ytin", Other: true));
+            }
         }
         _side = list;
     }
@@ -358,6 +441,7 @@ public sealed class LibraryWindow : SkinForm
         bool yt = key.Kind == ViewKind.YtSearch;
         _search.PlaceholderText = yt ? "Search YouTube Music (Enter)" : "Search (? for commands)";
         _searchTimer.Interval = yt ? 700 : 300;
+        if (IsYt(key.Kind)) YtLoad(key);
         if (key.Kind is not (ViewKind.Search or ViewKind.YtSearch)) { App.S.LibView = key.Kind.ToString(); App.S.LibViewArg = key.Arg; }
         Rebuild();
         EnsureSideVisible();
@@ -396,7 +480,7 @@ public sealed class LibraryWindow : SkinForm
         MessageBox.Show(this, SearchCommands.Help, "Search commands", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
     bool IsSongList => _view?.Songs != null;
-    bool IsLibraryList => IsSongList && _key.Kind is not (ViewKind.Queue or ViewKind.Playlist or ViewKind.YtSearch);
+    bool IsLibraryList => IsSongList && _key.Kind is not (ViewKind.Queue or ViewKind.Playlist) && !IsYt(_key.Kind);
 
     List<int> SelRows() => _sel.OrderBy(i => i).ToList();
 
@@ -649,7 +733,8 @@ public sealed class LibraryWindow : SkinForm
     }
 
     string SortLabel() => (_key.Kind is ViewKind.Queue or ViewKind.Playlist ? "List order"
-        : _key.Kind == ViewKind.YtSearch && _sort == SortBy.Default ? "Best match" : _sort switch
+        : _key.Kind == ViewKind.YtSearch && _sort == SortBy.Default ? "Best match"
+        : IsYt(_key.Kind) && _sort == SortBy.Default ? "List order" : _sort switch
     {
         SortBy.Default => "Artist & album",
         SortBy.Number => "Track number",
@@ -787,10 +872,11 @@ public sealed class LibraryWindow : SkinForm
         {
             string msg = App.S.LibraryFolders.Count == 0 && IsLibraryList ? "Add a music folder to see your songs here."
                 : App.Library.Scanning && IsLibraryList ? "Looking for your music..."
-                : _key.Kind == ViewKind.YtSearch ? (_ytBusy != null ? "Searching YouTube Music..."
-                    : _ytError != null ? "Could not reach YouTube Music: " + _ytError
-                    : _key.Arg.Length == 0 ? "Type what to look for in the search box above and press Enter."
-                    : "Nothing found on YouTube Music.")
+                : IsYt(_key.Kind) ? (_ytBusy.Contains(_key) ? (_key.Kind == ViewKind.YtSearch ? "Searching YouTube Music..." : "Getting it from YouTube Music...")
+                    : _ytError.TryGetValue(_key, out var err) ? "Could not reach YouTube Music: " + err + "  (F5 tries again)"
+                    : _key.Kind == ViewKind.YtSearch && _key.Arg.Length == 0 ? "Type what to look for in the search box above and press Enter."
+                    : _key.Kind == ViewKind.YtSearch ? "Nothing found on YouTube Music."
+                    : "Nothing here yet.")
                 : _key.Kind == ViewKind.Playlist ? "This playlist is empty: right-click songs → Add to My playlists."
                 : _key.Kind == ViewKind.Favorites ? "No favorites yet: right-click songs → Add to Favorites."
                 : "Nothing here.";
@@ -1093,7 +1179,8 @@ public sealed class LibraryWindow : SkinForm
             case TK.Action:
                 if (it.Action == "addfolder") App.AddLibraryFolderDialog(this);
                 else if (it.Action == "newpl") App.NewPlaylistWith(Array.Empty<Track>(), this);
-                else if (it.Action == "ytm") Flash("Discover and sign-in come with the next update of Rinamp");
+                else if (it.Action == "ytin") YtSignIn();
+                else if (it.Action == "ytout") YtSignOut();
                 return;
         }
         if (it.Node is { Children.Count: > 0 } n && (arrowClick || dbl))
@@ -1222,7 +1309,7 @@ public sealed class LibraryWindow : SkinForm
                 case Keys.A when e.Alt: GoArtist(Selected().FirstOrDefault()); break;
                 case Keys.A when !e.Control && !e.Shift && IsSongList: GoAlbum(Selected().FirstOrDefault()); break;
                 case Keys.F when e.Control: _search.Focus(); _search.SelectAll(); break;
-                case Keys.F5: App.RescanLibrary(); break;
+                case Keys.F5: if (IsYt(_key.Kind)) YtLoad(_key, refresh: true); else App.RescanLibrary(); break;
                 default: handled = false; break;
             }
         }

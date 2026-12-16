@@ -114,7 +114,8 @@ public sealed class NowPlayingWindow : SkinForm
         _key = item?.Path;
         _track = item == null ? null : App.Library.Find(item.Path) ?? Core.YouTube.YtMusic.Find(item.Path) ?? Track.FromItem(item);
         if (item == null || _track == null) return;
-        _cover = CoverArt.Load(item.Path);
+        var path = item.Path;
+        _cover = Task.Run(() => CoverArt.Load(path)).Result;   // (not on this thread: it may wait for the internet)
         try
         {
             var t = _track;
