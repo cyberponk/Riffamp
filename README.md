@@ -54,10 +54,16 @@ Works now:
   Musepack (MPC) and SNES music (SPC, with its ID666 tag) through the small official decoders in
   `Decoders` (licences there; WV, MPC and SPC are decoded once into a WAV in `Cache\Decoded`);
   internet streams (Ctrl+L)
+- YouTube songs are fetched by yt-dlp first (it follows YouTube's changes within days): the first
+  YouTube song downloads it once (23 MB) into the data folder's `Tools`, it updates itself every 3
+  days and runs only while a song is fetched (about 5 s a song; the next one is fetched while this one
+  plays). If it fails, YoutubeExplode (inside Rinamp) is tried
+- Right-clicking a row of the library's tree selects it (opens its list) before its menu shows
 - Shuffled mix (right-click Shuffle on the main window): tick Liked music, each YouTube Music playlist,
   local music and each music folder, then Play shuffled mix; "Fewer switches" plays a few songs in a
   row from each. Library > YouTube Music > Shuffle all YouTube Music. The library jumps to Now playing
-  at once ("Loading...") and the songs to come show there
+  at once ("Loading..."); the first list read starts playing and each list after is mixed into the
+  songs still to come
 - Local music > Folders: click it for every song of your music folders (right-click: Add folder);
   double-clicking a folder shows it and opens its subfolders, it doesn't start playing
 - The library's search box searches the list that is open (a folder, a playlist, an album...); type
@@ -131,5 +137,5 @@ Set `RINAMP_DATA` to another folder to run a separate Rinamp (its own settings a
 
 ## Credits
 
-NAudio (MIT), NVorbis (MIT), TagLib# (LGPL-2.1). Built-in skins Classic, Amber, Cherry, Emerald:
+NAudio (MIT), NVorbis (MIT), TagLib# (LGPL-2.1), YoutubeExplode (LGPL-3.0); yt-dlp (Unlicense, downloaded on first use, not in the package). Built-in skins Classic, Amber, Cherry, Emerald:
 MIT, Ted Steen and fdeox (`src/Rinamp/Skins/CREDITS.txt`).

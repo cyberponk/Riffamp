@@ -121,6 +121,19 @@ static class Program
         try
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
+            if (words.StartsWith("stream:"))
+            {
+                // a song's audio and video address, the way Rinamp fetches them (yt-dlp, then YoutubeExplode)
+                var vid = words[7..];
+                Core.YouTube.YtMusic.Diag = m => log.WriteLine("  diag: " + m);
+                var f = Core.YouTube.YtMusic.AudioFile(vid, default).GetAwaiter().GetResult();
+                log.WriteLine($"audio via {Core.YouTube.YtMusic.LastWay}: {new FileInfo(f).Length:N0} bytes in {sw.ElapsedMilliseconds} ms");
+                using (var r = new NAudio.Wave.MediaFoundationReader(f)) log.WriteLine($"  plays: {r.WaveFormat}, {r.TotalTime}");
+                sw.Restart();
+                var v = Core.YouTube.YtMusic.VideoUrl(vid, false, default).GetAwaiter().GetResult();
+                log.WriteLine($"video in {sw.ElapsedMilliseconds} ms: {v[..Math.Min(60, v.Length)]}...");
+                return;
+            }
             if (words == "discover")
             {
                 var d = Core.YouTube.YtMusic.Discover(default).GetAwaiter().GetResult();

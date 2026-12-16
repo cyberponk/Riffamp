@@ -94,6 +94,10 @@ static class ShuffleMix
     public static void PlayAllYouTube(App app) =>
         Play(app, true, LibraryWindow.YtPlaylists(app.S).Select(p => p.id).ToList(), false, new(), false, "Shuffle all YouTube Music");
 
+    /// <summary>
+    /// Gathers the songs and plays as they come: the first source read starts playing at once, and
+    /// each one after is mixed at random into the songs still to come.
+    /// </summary>
     static void Play(App app, bool liked, List<string> playlists, bool local, List<string> dirOff, bool runs, string title)
     {
         if (_busy) { app.ShowNote("Already gathering songs...", 2000); return; }
@@ -101,24 +105,44 @@ static class ShuffleMix
         var ui = app.Main;
         // Now playing shows at once, saying what is being read
         app.LibWin.SetQueueLoading("Loading...");
-        void Say(string t) => ui.BeginInvoke(() => { app.ShowNote(t, 4000); app.LibWin.SetQueueLoading("Loading... " + t); });
-        void Done() => ui.BeginInvoke(() => app.LibWin.SetQueueLoading(null));
-        // the local songs now, on this thread (the library belongs to it)
-        var localSongs = !local ? new List<Track>() : app.Library.Tracks
-            .Where(t => !dirOff.Any(d => t.Dir.StartsWith(d.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))).ToList();
+        bool started = false;
+        int count = 0;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void Say(string t) => ui.BeginInvoke(() => { app.ShowNote(t, 4000); if (!started) app.LibWin.SetQueueLoading("Loading... " + t); });
+
+        // on the window's thread: one source's songs, into the mix
+        void Feed(List<Track> l, int cap)
+        {
+            var fresh = Shuffled(l.Where(t => seen.Add(t.Path)).ToList()).Take(cap).ToList();
+            if (fresh.Count == 0) return;
+            count += fresh.Count;
+            if (!started)
+            {
+                started = true;
+                app.LibWin.SetQueueLoading(null);
+                app.PlayTracks(fresh, 0);
+                if (!app.LibWin.Visible) app.ToggleLibrary();
+                app.LibWin.ShowView(new ViewKey(ViewKind.Queue));
+            }
+            else app.MixIntoQueue(fresh, runs);
+        }
+
+        // the local songs now, on this thread (the library belongs to it): they can start at once
+        if (local)
+            Feed(app.Library.Tracks.Where(t => !dirOff.Any(d => t.Dir.StartsWith(d.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))).ToList(), Max);
+
         _ = Task.Run(async () =>
         {
             try
             {
-                var lists = new List<List<Track>>();
                 if ((liked || playlists.Count > 0) && !YtAccount.SignedIn) Say("YouTube Music: not signed in, left out");
                 else if (liked || playlists.Count > 0)
                 {
-                    var yt = new List<Track>();
                     if (liked)
                     {
                         Say("Reading Liked music...");
-                        try { yt.AddRange(await YtMusic.Liked(CancellationToken.None)); } catch (Exception ex) { Say("Liked music: " + ex.Message); }
+                        try { var l = await YtMusic.Liked(CancellationToken.None); ui.BeginInvoke(() => Feed(l, int.MaxValue)); }
+                        catch (Exception ex) { Say("Liked music: " + ex.Message); }
                     }
                     int done = 0;
                     using var three = new SemaphoreSlim(3);
@@ -128,29 +152,24 @@ static class ShuffleMix
                         try
                         {
                             var l = await YtMusic.Playlist(id, CancellationToken.None);
-                            lock (yt) yt.AddRange(l);
+                            ui.BeginInvoke(() => Feed(l, int.MaxValue));
                         }
                         catch { }
                         finally { three.Release(); Say($"Reading your YouTube Music playlists: {Interlocked.Increment(ref done)} / {playlists.Count}"); }
                     }));
-                    lists.Add(yt);
                 }
-                if (local) lists.Add(localSongs);
-                int total = lists.Sum(l => l.Count);
-                var mix = Order(lists, runs);
+            }
+            catch (Exception ex) { Say("Could not gather songs: " + ex.Message); }
+            finally
+            {
                 ui.BeginInvoke(() =>
                 {
+                    _busy = false;
                     app.LibWin.SetQueueLoading(null);
-                    if (mix.Count == 0) { app.ShowNote("Nothing to shuffle: sign in to YouTube Music or add a music folder (right-click Shuffle)", 4000); return; }
-                    app.PlayTracks(mix, 0);
-                    // the mix shows in the library, as the list playing
-                    if (!app.LibWin.Visible) app.ToggleLibrary();
-                    app.LibWin.ShowView(new ViewKey(ViewKind.Queue));
-                    app.ShowNote($"{title}: {mix.Count:N0} songs" + (total > mix.Count ? $" (a random {Max:N0} of {total:N0})" : ""), 4000);
+                    if (!started) app.ShowNote("Nothing to shuffle: sign in to YouTube Music or add a music folder (right-click Shuffle)", 4000);
+                    else app.ShowNote($"{title}: {count:N0} songs", 4000);
                 });
             }
-            catch (Exception ex) { Say("Could not gather songs: " + ex.Message); Done(); }
-            finally { _busy = false; }
         });
     }
 

@@ -342,12 +342,15 @@ public static class YtMusic
     {
         var list = new List<(string id, string name)>();
         var seen = new HashSet<string>();
-        var body = new Dictionary<string, object> { ["browseId"] = "FEmusic_library_corpus_artists" };
+        // the library's two artist lists: Subscriptions, and Artists (those of the songs you saved)
+        foreach (var corpus in new[] { "FEmusic_library_corpus_artists", "FEmusic_library_corpus_track_artists" })
+        {
+        var body = new Dictionary<string, object> { ["browseId"] = corpus };
         int pages = 0;
         for (; pages < 60; pages++)
         {
             using var doc = await Post("browse", body, ct);
-            if (pages == 0 && ArtistsDump != null) try { File.WriteAllText(ArtistsDump, doc.RootElement.GetRawText()); } catch { }
+            if (pages == 0 && ArtistsDump != null && corpus.EndsWith("_artists") && !corpus.Contains("track")) try { File.WriteAllText(ArtistsDump, doc.RootElement.GetRawText()); } catch { }
             int before = list.Count;
             // rows (a list) or covers (a grid): each links to the artist's page
             foreach (var r in Walk(doc.RootElement, "musicResponsiveListItemRenderer").Concat(Walk(doc.RootElement, "musicTwoRowItemRenderer")))
@@ -359,9 +362,10 @@ public static class YtMusic
                 if (name.Length > 0) list.Add((bid, name));
             }
             var next = NextToken(new[] { doc.RootElement });
-            Diag?.Invoke($"subscribed artists, page {pages + 1}: {list.Count - before} new, {(next != null ? "more to come" : "last page")}");
+            Diag?.Invoke($"{corpus}, page {pages + 1}: {list.Count - before} new, {(next != null ? "more to come" : "last page")}");
             if (next == null || list.Count == before && pages > 0) break;
             body = new Dictionary<string, object> { ["continuation"] = next };
+        }
         }
         return list.OrderBy(a => a.name, StringComparer.CurrentCultureIgnoreCase).ToList();
     }
@@ -760,6 +764,9 @@ public static class YtMusic
     /// </summary>
     public static async Task<string> VideoUrl(string videoId, bool fresh, CancellationToken ct)
     {
+        // yt-dlp first (it follows YouTube's changes), then YoutubeExplode
+        try { return await YtDlp.VideoUrl(videoId, ct); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { Diag?.Invoke($"video {videoId}: yt-dlp: {ex.Message}; trying YoutubeExplode"); }
         var manifest = await Manifest(videoId, fresh).WaitAsync(ct);
         var only = manifest.GetVideoOnlyStreams().Where(s => s.Container == Container.Mp4 && s.VideoCodec.StartsWith("avc1"))
             .OrderBy(s => s.VideoQuality.MaxHeight > 720 ? 1 : 0).ThenByDescending(s => s.VideoQuality.MaxHeight).ThenByDescending(s => s.Bitrate.BitsPerSecond);
@@ -792,10 +799,26 @@ public static class YtMusic
         return Fetching.GetOrAdd(videoId, _ => Download(videoId, file).ContinueWith(t => { Fetching.TryRemove(videoId, out var _); return t; }).Unwrap());
     }
 
+    /// <summary>Which way fetched the last song ("yt-dlp" or "YoutubeExplode"), for the log and tests.</summary>
+    public static string LastWay = "";
+
     static async Task<string> Download(string videoId, string file)
     {
         Directory.CreateDirectory(CacheDir);
         var part = file + ".part";
+        // 1. yt-dlp (follows YouTube's changes within days)
+        try
+        {
+            var aac = await YtDlp.Audio(videoId, CancellationToken.None);
+            await File.WriteAllBytesAsync(part, aac);
+            File.Move(part, file, true);
+            LastWay = "yt-dlp";
+            _ = Task.Run(Prune);
+            return file;
+        }
+        catch (Exception ex) { Diag?.Invoke($"audio {videoId}: yt-dlp: {ex.Message}; trying YoutubeExplode"); }
+        // 2. YoutubeExplode (inside Rinamp)
+        LastWay = "YoutubeExplode";
         for (int attempt = 1; ; attempt++)
         {
             try

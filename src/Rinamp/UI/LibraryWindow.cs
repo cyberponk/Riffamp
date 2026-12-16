@@ -1618,7 +1618,19 @@ public sealed class LibraryWindow : SkinForm
                 ShowRowMenu(Cursor.Position);
             }
             else if (_gridHeader.Contains(p)) ShowColumnsMenu(Cursor.Position);
-            else if (_sideList.Contains(p) && SideAt(p) is var si && si >= 0) ShowSideMenu(_side[si], Cursor.Position);
+            else if (_sideList.Contains(p) && SideAt(p) is var si && si >= 0)
+            {
+                // the row is selected (its list opens) before its menu shows
+                var it = _side[si];
+                if (it.Key is { } k && k != _key && it.Kind is TK.Item or TK.Group)
+                {
+                    if (k.Kind == ViewKind.YtSearch) OpenYtSearch();
+                    else if (k.Kind == ViewKind.RadioSearch) OpenRadioSearch();
+                    else Navigate(k);
+                    Update();
+                }
+                ShowSideMenu(it, Cursor.Position);
+            }
             else if (p.Y < FrameT * S) App.ShowMainMenu(this, Cursor.Position);
             return;
         }

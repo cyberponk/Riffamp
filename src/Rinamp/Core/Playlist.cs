@@ -76,6 +76,29 @@ public sealed class Playlist
         RaiseChanged();
     }
 
+    /// <summary>
+    /// Mixes <paramref name="items"/> at random into the songs after <paramref name="from"/> (both keep their
+    /// own order); with <paramref name="runs"/>, 3 to 6 of them at a time.
+    /// </summary>
+    public void MixIn(List<PlaylistItem> items, int from, bool runs)
+    {
+        from = Math.Clamp(from, 0, Items.Count);
+        var tail = Items.GetRange(from, Items.Count - from);
+        var merged = new List<PlaylistItem>(tail.Count + items.Count);
+        int a = 0, b = 0;
+        while (a < tail.Count || b < items.Count)
+        {
+            int leftA = tail.Count - a, leftB = items.Count - b;
+            bool fromNew = leftA == 0 || leftB > 0 && Random.Shared.Next(leftA + leftB) < leftB;
+            int n = runs ? 3 + Random.Shared.Next(4) : 1;
+            if (fromNew) { n = Math.Min(n, leftB); merged.AddRange(items.GetRange(b, n)); b += n; }
+            else { n = Math.Min(n, leftA); merged.AddRange(tail.GetRange(a, n)); a += n; }
+        }
+        Items.RemoveRange(from, Items.Count - from);
+        Items.AddRange(merged);
+        RaiseChanged();
+    }
+
     public void Clear()
     {
         Items.Clear();

@@ -262,7 +262,8 @@ public sealed class App : IDisposable
         if (Core.YouTube.YtMusic.IdOf(it.Path) is { } ytId)
         {
             Engine.Close();
-            ShowNote("Loading from YouTube Music...", 15000);
+            bool firstTime = !File.Exists(Core.YouTube.YtDlp.Exe);
+            ShowNote(firstTime ? "Getting yt-dlp for YouTube songs (once, 23 MB)..." : "Loading from YouTube Music...", firstTime ? 90000 : 15000);
             if (Core.YouTube.YtMusic.Find(it.Path) == null) DescribeYt(it, ytId);
             Core.YouTube.YtMusic.AudioFile(ytId, CancellationToken.None).ContinueWith(t =>
             {
@@ -1040,6 +1041,15 @@ public sealed class App : IDisposable
         Pl.Clear();
         Pl.Add(tracks.Select(t => t.ToPlaylistItem()).ToList());
         PlayIndex(Math.Clamp(start, 0, Pl.Count - 1));
+    }
+
+    /// <summary>Mixes songs at random into the songs still to come (a shuffled mix that is still being gathered).</summary>
+    public void MixIntoQueue(IReadOnlyList<Track> tracks, bool runs)
+    {
+        if (tracks.Count == 0) return;
+        if (Pl.Count == 0) { Enqueue(tracks); return; }
+        Pl.MixIn(tracks.Select(t => t.ToPlaylistItem()).ToList(), Pl.Current + 1, runs);
+        Main.Invalidate();
     }
 
     public void Enqueue(IReadOnlyList<Track> tracks)
