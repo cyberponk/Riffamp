@@ -22,12 +22,13 @@ public sealed class WindowManager
     public IReadOnlyList<SkinForm> Windows => _windows;
 
     /// <summary>A window is being dragged (after each move), and was let go.</summary>
-    public event Action<SkinForm>? Dragging, Dropped;
+    public event Action<SkinForm>? DragStarted, Dragging, Dropped;
     SkinForm? _dragged;
 
     public void BeginDrag(SkinForm f)
     {
         _dragged = f;
+        DragStarted?.Invoke(f);
         _startCursor = Cursor.Position;
         _startLoc = f.Location;
         _group.Clear();

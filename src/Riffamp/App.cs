@@ -124,10 +124,10 @@ public sealed class App : IDisposable
             if (S.MainDocked && LibWin.Visible) DockMain(); else S.MainDocked = false;
             if (Environment.GetEnvironmentVariable("RIFFAMP_TEST_DOCK") == "cycle")
             {
-                // debug: undocks after 3 s and docks again after 6 s (to check both ways)
+                // debug: docks or undocks every 3 s, three times (to check both ways)
                 var t = new Timer { Interval = 3000 };
                 int n = 0;
-                t.Tick += (_, _) => { if (++n == 1) UndockMain(); else { DockMain(); t.Dispose(); } };
+                t.Tick += (_, _) => { if (MainDocked) LibWin.BeginInvoke(UndockMain); else LibWin.BeginInvoke(DockMain); if (++n == 3) t.Dispose(); };
                 t.Start();
             }
             TopWindow.Activate();
@@ -150,6 +150,7 @@ public sealed class App : IDisposable
         };
         LibWin.Activated += (_, _) => { if (MainDocked) Main.Invalidate(); };
         LibWin.Deactivate += (_, _) => { if (MainDocked) Main.Invalidate(); };
+        Windows.DragStarted += OnWindowDragStarted;
         Windows.Dragging += OnWindowDragging;
         Windows.Dropped += OnWindowDropped;
         Main.FormClosing += (_, _) => SaveAll();
@@ -825,12 +826,26 @@ public sealed class App : IDisposable
         return Math.Abs(Main.Left - target.Left) <= reach && Math.Abs(Main.Top - target.Top) <= reach;
     }
 
-    // dragging the main window to the library's top-left corner shows where it would go
+    SkinForm[] OwnedByMain => new SkinForm[] { EqWin, LibWin, NpWin, VideoWin };
+
+    // the main window dragged: above the others (they belong to it, so they would stay on top of it)
+    void OnWindowDragStarted(SkinForm f)
+    {
+        if (f != Main || MainDocked) return;
+        foreach (var w in OwnedByMain) w.Owner = null;
+        Main.BringToFront();
+    }
+
+    // dragging the main window to the library's top-left corner shows where it would go, and the main
+    // window lets it be seen through
     void OnWindowDragging(SkinForm f)
     {
         if (f != Main) return;
-        if (NearDock(out var t)) { _hint ??= new DockHint(); _hint.ShowAt(t); }
-        else _hint?.Hide();
+        bool near = NearDock(out var t);
+        if (near) { _hint ??= new DockHint(); _hint.ShowAt(t); } else _hint?.Hide();
+        double want = near ? 0.6 : 1.0;
+        if (Main.Opacity != want) Main.Opacity = want;
+        _hint?.BringToFront();
     }
 
     void OnWindowDropped(SkinForm f)
@@ -838,7 +853,9 @@ public sealed class App : IDisposable
         if (f != Main) return;
         bool dock = _hint is { Visible: true } && NearDock(out _);
         _hint?.Hide();
+        if (Main.Opacity != 1.0) Main.Opacity = 1.0;
         if (dock) DockMain();
+        else if (!MainDocked) foreach (var w in OwnedByMain) w.Owner = Main;
     }
 
     public void DockMain()
@@ -878,6 +895,7 @@ public sealed class App : IDisposable
     {
         if (!MainDocked) return;
         var lib = LibWin.Bounds;
+        var shown = new SkinForm[] { EqWin, LibWin, NpWin, VideoWin }.Where(w => w.Visible).ToList();
         LibWin.Controls.Remove(Main);
         MainDocked = false;
         Main.TopLevel = true;
@@ -897,6 +915,8 @@ public sealed class App : IDisposable
         foreach (var w in new SkinForm[] { EqWin, LibWin, NpWin, VideoWin }) w.Owner = Main;
         SetTopMost(S.OnTop);
         LibWin.Relayout();
+        // the windows that were open stay open and in sight
+        foreach (var w in shown) { if (!w.Visible) w.Show(); w.BringToFront(); }
         Main.Activate();
         SaveLayout();
     }
@@ -1477,8 +1497,9 @@ public sealed class App : IDisposable
             Item("Folder...", () => OpenFolderDialog(true), keys: "Shift+L")));
         m.Items.Add(new ToolStripSeparator());
         m.Items.Add(Item("Library", ToggleLibrary, LibWin.Visible, "Alt+E"));
-        if (MainDocked) m.Items.Add(Item("Undock main window", UndockMain));
-        else if (LibWin.Visible) m.Items.Add(Item("Dock main window in the library", DockMain));
+        // (after the menu has closed: the main window gets a new window, which the open menu belongs to)
+        if (MainDocked) m.Items.Add(Item("Undock main window", () => LibWin.BeginInvoke(UndockMain)));
+        else if (LibWin.Visible) m.Items.Add(Item("Dock main window in the library", () => LibWin.BeginInvoke(DockMain)));
         m.Items.Add(Item("Equalizer", ToggleEq, EqWin.Visible, "Alt+G"));
         m.Items.Add(Item("Now Playing", ToggleNowPlaying, NpWin.Visible, "Alt+N"));
         m.Items.Add(Item("Video", ToggleVideo, VideoWin.Visible, "Alt+V"));

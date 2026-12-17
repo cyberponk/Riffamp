@@ -276,13 +276,13 @@ public abstract class SkinForm : Form
     /// The frame of the skin's general windows (gen.bmp: library, Now Playing), at skin size, with
     /// room for a title <paramref name="titleW"/> wide in the middle of the title bar.
     /// </summary>
-    protected void DrawGenFrame(Graphics g, int titleW, bool closePressed)
+    protected void DrawGenFrame(Graphics g, int titleW, bool closePressed, int left = 0)
     {
         var sk = App.Skin;
         int ay = IsActive ? 0 : 21;
         sk.Draw(g, "gen", 0, ay, 25, 20, 0, 0);
         for (int x = 25; x < LW - 25; x += 25) sk.Draw(g, "gen", 104, ay, Math.Min(25, LW - 25 - x), 20, x, 0);
-        int tx = (LW - titleW) / 2;
+        int tx = left + (LW - left - titleW) / 2;   // (left: the part covered by the docked main window)
         sk.Draw(g, "gen", 26, ay, 25, 20, tx - 25, 0);
         for (int x = tx; x < tx + titleW; x += 25) sk.Draw(g, "gen", 52, ay, Math.Min(25, tx + titleW - x), 20, x, 0);
         sk.Draw(g, "gen", 78, ay, 25, 20, tx + titleW, 0);
@@ -308,13 +308,13 @@ public abstract class SkinForm : Form
     /// The general frame with its title in the skin's own title letters (as the main window's title
     /// looks); false when the skin has no such letters, and the caller draws the title in a font.
     /// </summary>
-    protected bool DrawGenFrameTitled(Graphics g, string title, int fallbackW, bool closePressed)
+    protected bool DrawGenFrameTitled(Graphics g, string title, int fallbackW, bool closePressed, int left = 0)
     {
         var sk = App.Skin;
-        if (sk.GenLetters == null) { DrawGenFrame(g, fallbackW, closePressed); return false; }
+        if (sk.GenLetters == null) { DrawGenFrame(g, fallbackW, closePressed, left); return false; }
         int w = sk.GenTextWidth(title);
-        DrawGenFrame(g, w + 2, closePressed);
-        sk.DrawGenText(g, title, (LW - w - 2) / 2 + 1, 6, IsActive);
+        DrawGenFrame(g, w + 2, closePressed, left);
+        sk.DrawGenText(g, title, left + (LW - left - w - 2) / 2 + 1, 6, IsActive);
         return true;
     }
 

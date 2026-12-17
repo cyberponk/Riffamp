@@ -1200,9 +1200,11 @@ public sealed class LibraryWindow : SkinForm
         int inner = c.Width - 2 * pad;
         int split = Math.Clamp(App.S.LibSplit * u, 130 * u, Math.Max(130 * u, inner - 240 * u));
 
-        // the main window's place at the top of the sidebar, as wide as it (where it sits when docked)
-        int dockH = (int)Math.Round(split * (double)App.Main.LH / Math.Max(1, App.Main.LW));
-        _dockRect = new Rectangle(c.X + pad, c.Y + pad, split, dockH);
+        // the main window's place when docked: the library's top-left corner (its title bar beside the
+        // library's), as far right as the splitter
+        int dockW = c.X + pad + split;
+        int dockH = (int)Math.Round(dockW * (double)App.Main.LH / Math.Max(1, App.Main.LW));
+        _dockRect = new Rectangle(0, 0, dockW, dockH);
         int top0 = App.MainDocked ? _dockRect.Bottom + pad : c.Y + pad;
 
         // the sidebar: its header (title, rescan, Add folder / Open file(s), Sort) and the tree
@@ -1472,7 +1474,10 @@ public sealed class LibraryWindow : SkinForm
     }
 
     bool _letterTitle;
-    protected override void Render(Graphics g) => _letterTitle = DrawGenFrameTitled(g, TitleText, App.Skin.GenLetters == null ? TitleWidthL() : 0, _closePressed);
+    // (docked: the title centred in the part of the title bar right of the main window)
+    int TitleLeftL => App.MainDocked ? (int)Math.Ceiling(_dockRect.Right / Zoom) : 0;
+
+    protected override void Render(Graphics g) => _letterTitle = DrawGenFrameTitled(g, TitleText, App.Skin.GenLetters == null ? TitleWidthL() : 0, _closePressed, TitleLeftL);
 
     const TextFormatFlags Flags = TextFormatFlags.PreserveGraphicsClipping | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis;
     const TextFormatFlags ArrowFlags = TextFormatFlags.PreserveGraphicsClipping | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding;
@@ -1571,7 +1576,7 @@ public sealed class LibraryWindow : SkinForm
         EnsureFonts();
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
 
-        if (!_letterTitle) TextRenderer.DrawText(g, TitleText, _titleFont, new Rectangle(0, 0, ClientSize.Width, FrameT * s), App.Skin.Gen.WinText,
+        if (!_letterTitle) TextRenderer.DrawText(g, TitleText, _titleFont, new Rectangle(App.MainDocked ? _dockRect.Right : 0, 0, ClientSize.Width - (App.MainDocked ? _dockRect.Right : 0), FrameT * s), App.Skin.Gen.WinText,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
 
         using var black = new SolidBrush(Black);

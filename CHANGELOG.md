@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.5.0 - 2026-12-17 - Docking polish
+
+### Changed
+- Dragging the main window brings it above the other windows (library, equalizer, Now Playing); they go back on top of it when let go
+- Over the library's dock spot the dragged main window turns see-through, so the outline under it shows
+- Docked, the main window starts at the library's top-left corner and reaches the splitter: both title bars are on one line, and the library's title is centred in the rest of its bar
+- Debug: RIFFAMP_TEST_DOCK=cycle now docks or undocks three times
+
+### Fixed
+- Undocking from the main window's menu: it now runs after the menu has closed, and every window that was open is shown and brought to the front again
+
 ## v0.4.0 - 2026-12-17 - Dock main window, source icons
 
 ### Added
