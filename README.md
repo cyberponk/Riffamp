@@ -1,12 +1,12 @@
-# Newamp
+# Riffamp
 
 A lightweight music player for classic `.wsz` skins, written in C# / .NET 10 (WinForms).
 The lightweight successor to Soranix: the same player, equalizer and playlist windows, without a
-bundled browser engine. Called Rinamp before v0.0.1 (its data folder, YouTube sign-in and Explorer
-menus move to the new name by themselves).
+bundled browser engine. Called Newamp in v0.0.1 and Rinamp before that (its data folder, YouTube
+sign-in and Explorer menus move to the new name by themselves).
 
 Before publishing, read [docs/legal-review.md](docs/legal-review.md): the app icon and the built-in
-skins are Winamp's own art and must be replaced, and the name is already used by other players.
+skins are Winamp's own art and must be replaced.
 
 ## Status
 
@@ -28,11 +28,11 @@ Works now:
 - Every window keeps its place and size; the library also keeps its splitter, columns, sorting and open
   folders
 - Library store: one binary file, 13,000 songs load in ~30 ms, rescans only
-  read new or changed files, folders are watched while Newamp runs
+  read new or changed files, folders are watched while Riffamp runs
 - Options menu and Preferences (Ctrl+P): taskbar/tray, always on top, size, EasyMove,
   snapping, one instance, output device, buffer, fade-out, manual advance, resume on start, ReplayGain,
   seek/volume steps, title format, title scrolling, visualizer styles, library folders, Explorer
-  integration ("Play / Enqueue in Newamp"), media keys and Newamp's global hotkeys (Ctrl+Alt+...), skins
+  integration ("Play / Enqueue in Riffamp"), media keys and Riffamp's global hotkeys (Ctrl+Alt+...), skins
 - YouTube Music without a browser: "Search YouTube Music" in the library finds songs (with album, artist,
   length and album cover); play, enqueue or add them to My playlists like local songs; YouTube /
   YouTube Music links open too (Ctrl+L or on the command line). Each song's audio is fetched in under
@@ -53,7 +53,7 @@ Works now:
 - Favorite artists: right-click a YouTube Music song > Add artist to Favorites (subscribes to them);
   right-click an artist under Artists > Remove from favorites (unsubscribes, after asking)
 - Videos of YouTube songs: the Video window (Alt+V; double-click for full screen) or the Now Playing
-  window's Video tab. Newamp plays the sound and keeps the silent video in step with it, in Windows' Edge
+  window's Video tab. Riffamp plays the sound and keeps the silent video in step with it, in Windows' Edge
   WebView2 engine (no YouTube player, no ads). The engine runs only while a video shows (about 130 MB
   then) and closes with it
 - Local files: MP3, M4A/AAC, FLAC, OGG Vorbis, WAV, WMA, AIFF; Monkey's Audio (APE), WavPack (WV),
@@ -62,16 +62,19 @@ Works now:
   internet streams (Ctrl+L)
 - YouTube songs are fetched by yt-dlp first (it follows YouTube's changes within days): the first
   YouTube song downloads its folder build once (24 MB) into the data folder's `Tools\yt-dlp`; every
-  3 days Newamp gets a newer version if there is one. It runs only while a song is fetched (about 4 s
+  3 days Riffamp gets a newer version if there is one. It runs only while a song is fetched (about 4 s
   a song, hidden: the next song is fetched while this one loads and plays, with Shuffle too, and a
   YouTube song clicked in the library is fetched before the double-click). If it fails,
-  YoutubeExplode (inside Newamp) is tried
+  YoutubeExplode (inside Riffamp) is tried
 - Right-clicking a row of the library's tree selects it (opens its list) before its menu shows
-- Shuffled mix (right-click Shuffle on the main window): tick Liked music, each YouTube Music playlist,
-  local music and each music folder, then Play shuffled mix; "Fewer switches" plays a few songs in a
-  row from each. Library > YouTube Music > Shuffle all YouTube Music. The library jumps to Now playing
-  at once ("Loading..."); the first list read starts playing and each list after is mixed into the
-  songs still to come
+- Library > Shuffle mix (below Now playing): a click makes a shuffled mix and plays it, or opens the
+  last one with "Remember last shuffle" ticked (then it stays the same after a restart). Right-click
+  it to tick Liked music, each YouTube Music playlist, local music and each music folder, "Fewer
+  switches" (a few songs in a row from each), or "New shuffle". Library > YouTube Music > Shuffle all
+  YouTube Music. The list shows at once ("Loading..."); the first list read starts playing and each
+  list after is mixed into the songs still to come
+- YouTube Music: right-click songs > "Add all artists to Favorites" subscribes to every artist of the
+  selected songs; "Remove from favorites" on an artist unsubscribes and checks YouTube Music again
 - Local music > Folders: click it for every song of your music folders (right-click: Add folder);
   double-clicking a folder shows it and opens its subfolders, it doesn't start playing
 - The library's search box searches the list that is open (a folder, a playlist, an album...); type
@@ -113,18 +116,18 @@ Backspace back · F5 rescan.
 The .NET 10 SDK lives in `Y:\tools\DOTNET-10-SDK` (not on PATH).
 
 ```
-run.cmd          rem closes the running Newamp, rebuilds if the code changed, starts the new version
+run.cmd          rem closes the running Riffamp, rebuilds if the code changed, starts the new version
 run.cmd build    rem the same, always rebuilding
 build.cmd        rem Release build into publish\fd
-build.cmd sc     rem one self-contained Newamp.exe (~49 MB, nothing to install, ~40 MB more RAM)
+build.cmd sc     rem one self-contained Riffamp.exe (~49 MB, nothing to install, ~40 MB more RAM)
 ```
 
-`publish\fd` holds `Newamp.exe`, a small starter on .NET Framework 4.8 (part of Windows), and the player,
-`Newamp.App.exe`. The starter looks for .NET 10 in `DOTNET_ROOT`, the folders listed in `dotnet.path`
-(build.cmd writes the SDK's folder there), `%LOCALAPPDATA%\Newamp\dotnet`, and the system-wide .NET.
+`publish\fd` holds `Riffamp.exe`, a small starter on .NET Framework 4.8 (part of Windows), and the player,
+`Riffamp.App.exe`. The starter looks for .NET 10 in `DOTNET_ROOT`, the folders listed in `dotnet.path`
+(build.cmd writes the SDK's folder there), `%LOCALAPPDATA%\Riffamp\dotnet`, and the system-wide .NET.
 When none has it, it asks once, downloads the official runtime zips from Microsoft (~75 MB) into
-`%LOCALAPPDATA%\Newamp\dotnet` (no administrator rights, nothing system-wide) and starts the player.
-`Newamp /EXIT` makes the running Newamp save and close.
+`%LOCALAPPDATA%\Riffamp\dotnet` (no administrator rights, nothing system-wide) and starts the player.
+`Riffamp /EXIT` makes the running Riffamp save and close.
 
 Debug helpers: `--render <folder>` draws every window and Preferences page to PNG; `--selftest <log> <song>`
 checks title formats, ReplayGain, fade-out, output devices and hotkeys; `--test-filetypes <log>` tries the
@@ -132,7 +135,7 @@ Explorer integration under a scratch registry key; `--scan <library.dat> <folder
 
 ## Measured (Windows 11, December 2026)
 
-| | Soranix (Electron) | Newamp |
+| | Soranix (Electron) | Riffamp |
 |---|---|---|
 | On disk | ~360 MB | 2.8 MB (+ shared .NET runtime) or 49 MB standalone |
 | Private memory | ~956 MB, 7 processes | 19 MB idle, 25-32 MB playing, 1 process |
@@ -140,11 +143,11 @@ Explorer integration under a scratch registry key; `--scan <library.dat> <folder
 
 ## Data
 
-Settings, playlist, library, My playlists (`Playlists\*.m3u8`) and user skins: `%APPDATA%\Newamp`.
-Set `NEWAMP_DATA` to another folder to run a separate Newamp (its own settings and library).
+Settings, playlist, library, My playlists (`Playlists\*.m3u8`) and user skins: `%APPDATA%\Riffamp`.
+Set `RIFFAMP_DATA` to another folder to run a separate Riffamp (its own settings and library).
 
 ## Credits
 
-Soranix (MIT, Copyright (c) 2026 mixooo and Soranix contributors): Newamp rewrites its features in C#.
+Soranix (MIT, Copyright (c) 2026 mixooo and Soranix contributors): Riffamp rewrites its features in C#.
 NAudio (MIT), NVorbis (MIT), TagLib# (LGPL-2.1), YoutubeExplode (LGPL-3.0); yt-dlp (Unlicense, downloaded on first use, not in the package). Built-in skins Classic, Amber, Cherry, Emerald:
-MIT, Ted Steen and fdeox (`src/Newamp/Skins/CREDITS.txt`).
+MIT, Ted Steen and fdeox (`src/Riffamp/Skins/CREDITS.txt`).

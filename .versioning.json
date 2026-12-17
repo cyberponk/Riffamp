@@ -1,9 +1,9 @@
 {
   "version_files": [
-    "src/Newamp/Newamp.csproj",
+    "src/Riffamp/Riffamp.csproj",
     "src/Launcher/Launcher.csproj"
   ],
-  "build_command": "build.cmd",
+  "build_command": "N:\\Claude\\Riffamp\\build.cmd",
   "copy_build": false,
   "build_output": "",
   "releases_dir": "Releases"

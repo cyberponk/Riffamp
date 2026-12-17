@@ -1,4 +1,4 @@
-# Can Newamp be published? (review of 2026-12-17)
+# Can Riffamp be published? (review of 2026-12-17, name updated for Riffamp)
 
 This is a technical review of what the project contains and where it came from, not legal advice.
 For a public release, the points marked **must fix** should be fixed first; a lawyer can confirm the rest.
@@ -7,12 +7,12 @@ For a public release, the points marked **must fix** should be fixed first; a la
 
 | # | What | Risk | Action |
 |---|------|------|--------|
-| 1 | App icon (`src/Newamp/Newamp.ico`) is Winamp's lightning-bolt logo (taken from Winamp's `Elevator.exe`, through the Soranix fork) | **High**: Winamp's trademark and copyrighted art | **Must fix**: draw an original icon |
+| 1 | App icon (`src/Riffamp/Riffamp.ico`) is Winamp's lightning-bolt logo (taken from Winamp's `Elevator.exe`, through the Soranix fork) | **High**: Winamp's trademark and copyrighted art | **Must fix**: draw an original icon |
 | 2 | Built-in skins (Classic, Amber, Cherry, Emerald) are Winamp 2's own base skin: `MAIN.BMP` is pixel-identical to `Winamp/resource/MAIN.BMP` in Winamp's source; `REGION.TXT` is signed by Nullsoft ("-Justin"). The main window shows Winamp's bolt (bottom right) | **High**: Nullsoft/Winamp copyright. The MIT notice (Ted Steen, fdeox) can't license art they don't own | **Must fix**: ship an original default skin; let users add classic skins themselves |
-| 3 | The name "Newamp": two open-source Winamp-style players already use it (Evilander/newamp, active, v2.10; TheJoshGriffith/NewAmp, Qt, classic skins) | **Medium**: confusion with existing projects; "-amp" next to a Winamp look also points at Winamp | **Should fix**: pick a name nobody uses (check GitHub, the stores, trademark search) |
+| 3 | The name. "Newamp" (v0.0.1) clashed with two open-source Winamp-style players; "Rewamp" (considered next) is an active retro player on every store. Now **"Riffamp"**: no app, product or project of that name found on 2026-12-17 | **Low**: the "-amp" ending next to a Winamp look still points at Winamp, but "-amp" is a common ending (MacAmp, XMMS-era players) | Before publishing: a trademark search (USPTO, EUIPO, INPI) for "Riffamp" |
 | 4 | YouTube Music: playing through yt-dlp / YoutubeExplode, the sign-in cookies, and **Download as MP3** | **Medium**: against YouTube's terms; downloading is the riskiest part (RIAA's 2020 takedown of youtube-dl, later reversed) | **Should**: drop or hide MP3 download in public builds; say plainly it's unofficial; never bundle yt-dlp (it's downloaded on first use, as now) |
 | 5 | Leaked Winamp source (`N:\Claude\Winamp-Soranix\winamp-source-code`, 2020 CVS tree) | **Low as used**: only read to identify the version (Winamp 5.7 build 3402, `Main.h`); no code copied | Keep it out of the repo and don't use it further |
-| 6 | Soranix (MIT, "mixooo and Soranix contributors") | **Low**: Newamp is a C# rewrite of its features; some UI ideas and glyph designs (download icon) come from it | Add Soranix's MIT notice to the credits |
+| 6 | Soranix (MIT, "mixooo and Soranix contributors") | **Low**: Riffamp is a C# rewrite of its features; some UI ideas and glyph designs (download icon) come from it | Add Soranix's MIT notice to the credits |
 | 7 | Winamp-like behaviour: menus, Preferences tree, global hotkeys, title templates, `/ADD`, docking | **Low**: functions and layouts aren't protected by copyright; many players do the same | Fine. Don't call it "Winamp" or use its logo or skin |
 | 8 | Classic skin format (.wsz) support | **Low**: interoperability; Webamp, Audacious, XMMS do it | Fine |
 | 9 | Third-party code and tools | **Low** if notices ship | See below |
@@ -38,9 +38,12 @@ themselves. Skins that users load are their business; skins we ship are ours.
 
 ## 3. The name
 
-"NewAmp" is in use by at least two open-source players of the same kind (links below). Even without
-registered trademarks, shipping a third "Newamp" invites confusion and takedown requests on stores. A
-distinct name (not "-amp" plus a Winamp look) also keeps distance from Winamp's trademark.
+"NewAmp" is in use by at least two open-source players of the same kind (links below), and "Rewamp"
+by an active retro and chiptune player (rewamp.app, on Windows, Flathub, Google Play and the App Store).
+Web searches on 2026-12-17 found no app, product or project called "Riffamp"; also taken were Retroamp
+(many players), Bitamp, Groovamp and TapeAmp32. A web search is not a trademark search: check the
+trademark registers before publishing. Riffamp doesn't sound like "Win-", which keeps some distance
+from Winamp's trademark.
 
 ## 4. YouTube Music
 
@@ -48,7 +51,7 @@ distinct name (not "-amp" plus a Winamp look) also keeps distance from Winamp's 
   downloading unless YouTube shows a download button. This is a contract issue with Google (account or
   access can be cut off), mainly for users, but distributors of such tools get takedown requests.
 - yt-dlp and YoutubeExplode are legal, widely used open-source projects; GitHub reinstated youtube-dl after
-  the 2020 DMCA claim. Newamp downloads yt-dlp on first use instead of shipping it, which is good.
+  the 2020 DMCA claim. Riffamp downloads yt-dlp on first use instead of shipping it, which is good.
 - **Download as MP3** turns streaming into keeping copies of copyrighted music: the most exposed feature.
   For a public release consider removing it, or keeping it only for content the user has rights to.
 - Sign-in: cookies stay on the user's PC, encrypted (DPAPI); nothing is sent elsewhere. Good.
@@ -61,7 +64,7 @@ The tree in `winamp-source-code` (and `winamp-cvs.zip`) is dated February 2020: 
 that leaked in 2022, with no open licence (its `resources/license` holds only Nullsoft's end-user
 licence). Llama Group's own 2024 GitHub release used the "Winamp Collaborative License", which banned
 distributing modified versions, and was deleted after three weeks. Neither allows reuse.
-Newamp used it only to identify the installed version; no Winamp code is in Newamp. Keep it that way.
+Riffamp's predecessor used it only to identify the installed version; no Winamp code is in Riffamp. Keep it that way.
 
 ## 6–9. Credits to ship
 
@@ -84,7 +87,7 @@ problem as point 1.
 
 ## Sources
 
-- [Evilander/newamp](https://github.com/Evilander/newamp), [TheJoshGriffith/NewAmp](https://github.com/TheJoshGriffith/NewAmp/pull/1)
+- [Evilander/newamp](https://github.com/Evilander/newamp), [TheJoshGriffith/NewAmp](https://github.com/TheJoshGriffith/NewAmp/pull/1), [Rewamp](https://rewamp.app) ([GitHub](https://github.com/yoyofr/rewamp-app))
 - [Hackster.io: the Winamp source release and its restrictive licence](https://www.hackster.io/news/llama-group-releases-the-winamp-source-code-but-beware-its-restrictive-license-189e1b933c42)
 - [The Register: Releasing WinAmp source goes badly](https://www.theregister.com/2024/10/16/opensourcing_of_winamp_goes_badly/)
 - [AlternativeTo: Winamp deletes its GitHub repository](https://alternativeto.net/news/2024/10/winamp-entirely-deletes-github-repository-after-controversial-source-code-release/)

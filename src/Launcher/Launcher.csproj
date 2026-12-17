@@ -1,18 +1,18 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    Newamp.exe: a small starter on .NET Framework 4.8 (part of every Windows 10/11). It finds the
-    .NET runtime the player (Newamp.App.exe) needs, or downloads it once for this user, then starts it.
+    Riffamp.exe: a small starter on .NET Framework 4.8 (part of every Windows 10/11). It finds the
+    .NET runtime the player (Riffamp.App.exe) needs, or downloads it once for this user, then starts it.
   -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net48</TargetFramework>
-    <AssemblyName>Newamp</AssemblyName>
-    <RootNamespace>NewampLauncher</RootNamespace>
+    <AssemblyName>Riffamp</AssemblyName>
+    <RootNamespace>RiffampLauncher</RootNamespace>
     <LangVersion>latest</LangVersion>
-    <Product>Newamp</Product>
-    <Version>0.0.1</Version>
-    <ApplicationIcon>..\Newamp\Newamp.ico</ApplicationIcon>
+    <Product>Riffamp</Product>
+    <Version>0.1.0</Version>
+    <ApplicationIcon>..\Riffamp\Riffamp.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <DebugType>none</DebugType>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>

@@ -113,7 +113,7 @@ static class Rebrand
         return a;
     }
 
-    /// <summary>"NEWAMP EQUALIZER" -> "EQUALIZER": keeps the last word of the equalizer's titles, centred.</summary>
+    /// <summary>"RIFFAMP EQUALIZER" -> "EQUALIZER": keeps the last word of the equalizer's titles, centred.</summary>
     public static void EqTitle(string inWsz, string outWsz)
     {
         var files = ReadZip(inWsz);
@@ -224,8 +224,9 @@ static class Rebrand
         var bmps = new Dictionary<string, Bitmap>(StringComparer.OrdinalIgnoreCase);
 
         // the original titles read "WINAMP ..." in a fixed pixel font: its letters, by column from the W
-        // (W 0-7, I 9-10, N 12-16, A 19-23, M 25-31, P 33-38), are put back as N E W A M P, the E taken
-        // from EQUALIZER in the equalizer's title (43-47 from its W)
+        // (W 0-7, I 9-10, N 12-16, A 19-23, M 25-31, P 33-38), are put back as R I F F A M P: the R and the
+        // E taken from EQUALIZER in the equalizer's title (R 87-92, E 43-47 from its W), the F an E without
+        // its bottom bar
         (int at, int w)[] Letter = { (0, 8), (9, 2), (12, 5), (19, 5), (25, 7), (33, 6) };   // W I N A M P
         const int Wd = 39;   // "WINAMP" wide
         double[,] Slice(double[,] a, int from, int w)
@@ -237,6 +238,12 @@ static class Rebrand
         var eq = Load("eqmain.bmp");
         var eqA = Alpha(eq, 139, 95, 187, 92, 190, TextColor(eq, 139, 95, 187));
         var eGlyph = Slice(eqA, 43, 5);
+        var rGlyph = Slice(eqA, 87, 6);
+        var fGlyph = Slice(eqA, 43, 5);
+        for (int i = 2; i < 5; i++) fGlyph[i, Rows - 1] = 0;
+        // (faint shading from the equalizer's background is left out: on another bar it would show)
+        foreach (var g in new[] { eGlyph, rGlyph, fGlyph })
+            for (int i = 0; i < g.GetLength(0); i++) for (int j = 0; j < Rows; j++) if (g[i, j] < 0.35) g[i, j] = 0;
         eq.Dispose();
 
         foreach (var (bmpName, row, w0, w1, end, bgL, bgR) in Spots)
@@ -246,7 +253,7 @@ static class Rebrand
             var fg = TextColor(b, row, w0, end);
             var allA = Alpha(b, row, w0, end, bgL, bgR, fg);
             var L = Letter.Select(l => Slice(allA, l.at, l.w)).ToArray();
-            var word = new[] { L[2], eGlyph, L[0], L[3], L[4], L[5] };          // N E W A M P
+            var word = new[] { rGlyph, L[1], fGlyph, fGlyph, L[3], L[4], L[5] };   // R I F F A M P
             int restW = allA.GetLength(0) - Wd;                                 // " EQUALIZER", " PLAYLIST"...
             int newW = word.Sum(x => x.GetLength(0)) + (word.Length - 1) + restW;
             int oldW = end - w0 + 1;
