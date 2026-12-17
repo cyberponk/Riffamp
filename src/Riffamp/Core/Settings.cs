@@ -4,10 +4,18 @@ namespace Riffamp.Core;
 
 public static class AppPaths
 {
-    /// <summary>%APPDATA%\Riffamp, or the folder in RIFFAMP_DATA (a separate Riffamp: tests, a portable copy).</summary>
+    /// <summary>
+    /// %APPDATA%\Riffamp; the folder in RIFFAMP_DATA (a separate Riffamp: tests); or, in the portable
+    /// version (portable.txt next to Riffamp.exe), the Data folder next to it.
+    /// </summary>
     public static string DataDir { get; } = Environment.GetEnvironmentVariable("RIFFAMP_DATA") is { Length: > 0 } d
         ? Path.GetFullPath(d)
-        : MovedFromOldName(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Riffamp"));
+        : PortableDataDir ?? MovedFromOldName(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Riffamp"));
+
+    /// <summary>The portable version keeps everything in Data next to Riffamp.exe (nothing in %APPDATA%).</summary>
+    public static bool Portable => PortableDataDir != null;
+    static string? PortableDataDir => File.Exists(Path.Combine(AppContext.BaseDirectory, "portable.txt"))
+        ? Path.Combine(AppContext.BaseDirectory, "Data") : null;
 
     /// <summary>
     /// Riffamp was called Newamp (v0.0.1) and Rinamp before that: the data folder (settings, library,
@@ -28,7 +36,7 @@ public static class AppPaths
     }
 
     /// <summary>Tells apart the single-instance mutex and pipe of a Riffamp with its own data folder.</summary>
-    public static string InstanceTag { get; } = Environment.GetEnvironmentVariable("RIFFAMP_DATA") is { Length: > 0 }
+    public static string InstanceTag { get; } = Environment.GetEnvironmentVariable("RIFFAMP_DATA") is { Length: > 0 } || Portable
         ? "." + Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(DataDir.ToLowerInvariant())))[..12]
         : "";
     public static string SettingsFile => Path.Combine(DataDir, "settings.json");

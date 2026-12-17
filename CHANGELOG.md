@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.10.0 - 2026-12-17 - Add portable version
+
+### Added
+- Portable version: `Riffamp-<version>-Portable-win-x64.zip` and `-win-arm64.zip`. Unzip anywhere and run `Riffamp\Riffamp.exe`; nothing to install, .NET included. A `portable.txt` next to Riffamp.exe makes it keep settings, library, playlists, skins and caches in `Riffamp\Data` instead of %APPDATA%, and lets it run beside an installed Riffamp.
+- `build.cmd dist` builds the installer and both portable zips (`build.cmd setup` does the same).
+
+### Changed
+- README: how to use the portable version, and where to download both.
+
 ## v0.9.0 - 2026-12-17 - Add installer for x64 and ARM64
 
 ### Added

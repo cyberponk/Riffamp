@@ -1,0 +1,8 @@
+Riffamp, portable version.
+
+While this file is next to Riffamp.exe, Riffamp keeps everything (settings, library, playlists,
+skins, caches, YouTube sign-in) in the Data folder here, and nothing in %APPDATA%. Copy the whole
+Riffamp folder to take it with you. The YouTube sign-in is encrypted for this Windows user and
+computer, so on another computer you sign in again.
+
+Delete this file to use the normal data folder (%APPDATA%\Riffamp) instead.

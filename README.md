@@ -121,6 +121,11 @@ Backspace back · F5 rescan.
 suit the computer. Uninstalling keeps your settings and library unless you tick the box to delete them.
 Silent: `/S`, with `/D=<folder>` for another folder; `Uninstall.exe /S` to remove it.
 
+Portable version: unzip `Riffamp-<version>-Portable-win-x64.zip` (or `-win-arm64`) anywhere, a USB stick
+included, and run `Riffamp\Riffamp.exe`. Nothing to install; because of the `portable.txt` next to it, it
+keeps settings, library and caches in `Riffamp\Data` instead of `%APPDATA%`. Both are on the
+[Releases](https://github.com/cyberponk/Riffamp/releases) page.
+
 | Platform | Status |
 |---|---|
 | Windows 10/11 x64 | tested |
@@ -139,7 +144,7 @@ run.cmd          rem closes the running Riffamp, rebuilds if the code changed, s
 run.cmd build    rem the same, always rebuilding
 build.cmd        rem Release build into publish\fd
 build.cmd sc     rem one self-contained Riffamp.exe (~49 MB, nothing to install, ~40 MB more RAM)
-build.cmd setup  rem publish\Riffamp-<version>-Setup.exe: self-contained x64 + ARM64 installer (src\Setup)
+build.cmd dist   rem publish\Riffamp-<version>-Setup.exe (x64 + ARM64 installer, src\Setup) and the portable zips
 ```
 
 `publish\fd` holds `Riffamp.exe`, a small starter on .NET Framework 4.8 (part of Windows), and the player,

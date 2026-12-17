@@ -15,7 +15,7 @@
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <Product>Riffamp</Product>
-    <Version>0.9.0</Version>
+    <Version>0.10.0</Version>
     <ApplicationIcon>..\Riffamp\Riffamp.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Prefer32Bit>false</Prefer32Bit>
