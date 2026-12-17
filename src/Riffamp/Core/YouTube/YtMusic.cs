@@ -187,7 +187,18 @@ public static class YtMusic
         YtAccount.Renew(r);
         if (r.StatusCode is System.Net.HttpStatusCode.Unauthorized && YtAccount.SignedIn)
             throw new HttpRequestException("YouTube Music no longer knows this sign-in: sign in again");
-        if (!r.IsSuccessStatusCode) throw new HttpRequestException($"YouTube Music answered {(int)r.StatusCode}");
+        if (!r.IsSuccessStatusCode)
+        {
+            // YouTube says why in error.message: kept in the error (and so in errors.log)
+            string why = "";
+            try
+            {
+                using var e = JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                if (e.RootElement.TryGetProperty("error", out var er) && er.TryGetProperty("message", out var m)) why = ": " + m.GetString();
+            }
+            catch { }
+            throw new HttpRequestException($"YouTube Music answered {(int)r.StatusCode}{why}", null, r.StatusCode);
+        }
         return JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
     }
 
@@ -337,8 +348,20 @@ public static class YtMusic
     /// <summary>Subscribes to an artist (their channel) on YouTube Music, or ends it.</summary>
     public static async Task Subscribe(string channelId, bool subscribe, CancellationToken ct)
     {
-        using var doc = await Post(subscribe ? "subscription/subscribe" : "subscription/unsubscribe",
-            new Dictionary<string, object> { ["channelIds"] = new[] { channelId } }, ct);
+        JsonDocument doc;
+        try
+        {
+            doc = await Post(subscribe ? "subscription/subscribe" : "subscription/unsubscribe",
+                new Dictionary<string, object> { ["channelIds"] = new[] { channelId } }, ct);
+        }
+        catch (HttpRequestException e) when (!subscribe && e.StatusCode == System.Net.HttpStatusCode.BadRequest)
+        {
+            // refused: again the way YouTube's website ends a subscription (with its "params")
+            Diag?.Invoke($"unsubscribe {channelId}: {e.Message}; trying again with the website's params");
+            doc = await Post("subscription/unsubscribe",
+                new Dictionary<string, object> { ["channelIds"] = new[] { channelId }, ["params"] = "CgIIAhgA" }, ct);
+        }
+        using var _doc = doc;
         CheckStatus(doc);
         // the answer says how the subscribe button now stands: it must be the way we asked
         var states = Walk(doc.RootElement, "updateSubscribeButtonAction")

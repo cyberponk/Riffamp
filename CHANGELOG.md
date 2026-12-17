@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.2.0 - 2026-12-17 - Retry refused unsubscribe
+
+### Fixed
+- "Remove from favorites": YouTube Music refused the unsubscribe (answer 400). When it does, Riffamp now asks again the way YouTube's website ends a subscription, and any refusal carries YouTube's own reason into the message and errors.log
+
 ## v0.1.0 - 2026-12-17 - Rename to Riffamp, Shuffle mix item
 
 ### Added

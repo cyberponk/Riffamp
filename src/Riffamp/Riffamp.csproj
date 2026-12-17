@@ -9,7 +9,7 @@
     <!-- Riffamp.exe is the starter (src\Launcher); it starts this, the player -->
     <AssemblyName>Riffamp.App</AssemblyName>
     <RootNamespace>Riffamp</RootNamespace>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <Product>Riffamp</Product>
     <ApplicationIcon>Riffamp.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
