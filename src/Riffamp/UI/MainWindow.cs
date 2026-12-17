@@ -307,7 +307,7 @@ public sealed class MainWindow : SkinForm
         switch (h)
         {
             case H.Menu: App.ShowMainMenu(this, ToScreenL(6, 12)); break;
-            case H.Min: WindowState = FormWindowState.Minimized; break;
+            case H.Min: App.TopWindow.WindowState = FormWindowState.Minimized; break;
             case H.Shade: break;                       // shade mode: later
             case H.Close: Close(); break;
             case H.Prev: App.Prev(); break;

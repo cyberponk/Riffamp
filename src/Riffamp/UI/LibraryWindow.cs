@@ -777,7 +777,7 @@ public sealed class LibraryWindow : SkinForm
                 if (t.IsFaulted) Flash("Could not get your artists: " + t.Exception!.GetBaseException().Message);
                 else
                 {
-                    App.S.YtArtists = t.Result.Select(a => a.id + "\t" + a.name).ToList();
+                    App.S.YtArtists = WithoutUnfollowed(t.Result).Select(a => a.id + "\t" + a.name).ToList();
                     _yt.Remove(new ViewKey(ViewKind.YtAllArtists));   // (their songs: read again for the new list)
                     if (_key.Kind == ViewKind.YtAllArtists) YtLoad(_key);
                 }
@@ -818,6 +818,7 @@ public sealed class LibraryWindow : SkinForm
             BeginInvoke(() =>
             {
                 var (done, failed) = task.Result;
+                foreach (var a in done) YtUnfollowed.Remove(a.id);
                 var have = YtArtists(App.S);
                 foreach (var a in done) if (!have.Any(h => h.id == a.id)) have.Add(a);
                 App.S.YtArtists = have.OrderBy(a => a.name, StringComparer.CurrentCultureIgnoreCase).Select(a => a.id + "\t" + a.name).ToList();
@@ -833,6 +834,15 @@ public sealed class LibraryWindow : SkinForm
 
     /// <summary>"Remove from favorites" on an artist: ends the subscription on YouTube Music, after asking,
     /// then reads the subscriptions again to be sure it is gone.</summary>
+    // artists just unsubscribed: left out of the subscriptions read for a while, as YouTube's list lags behind
+    static readonly Dictionary<string, DateTime> YtUnfollowed = new();
+
+    static IEnumerable<(string id, string name)> WithoutUnfollowed(IEnumerable<(string id, string name)> list)
+    {
+        foreach (var k in YtUnfollowed.Where(x => DateTime.UtcNow - x.Value > TimeSpan.FromMinutes(30)).Select(x => x.Key).ToList()) YtUnfollowed.Remove(k);
+        return list.Where(a => !YtUnfollowed.ContainsKey(a.id));
+    }
+
     void YtUnfollowArtist(string id, string name)
     {
         if (!SkinMessage.Ask(App, this, "Favorite artists", $"Remove {name} from your favorite artists?\n\nThis unsubscribes from them on YouTube Music.", "Remove")) return;
@@ -842,11 +852,7 @@ public sealed class LibraryWindow : SkinForm
         if (_key.Kind == ViewKind.YtArtist && _key.Arg == id) Navigate(new ViewKey(ViewKind.YtAllArtists), push: false);
         else { BuildSide(); ClampScroll(); Invalidate(); }
         Flash($"Removing {name} from your favorites...");
-        Task.Run(async () =>
-        {
-            await YtMusic.Subscribe(id, false, CancellationToken.None);
-            return await YtMusic.Subscriptions(CancellationToken.None);
-        }).ContinueWith(task =>
+        YtMusic.Subscribe(id, false, CancellationToken.None).ContinueWith(task =>
         {
             if (IsDisposed) return;
             BeginInvoke(() =>
@@ -860,15 +866,11 @@ public sealed class LibraryWindow : SkinForm
                         ? $"{name} is not a subscription: YouTube Music lists them for songs in your library"
                         : "Could not remove the artist: " + ex.Message);
                 }
-                else if (task.Result.Any(a => a.id == id))
-                {
-                    App.LogError($"unsubscribe {id} ({name}): still in the subscriptions after unsubscribing");
-                    App.S.YtArtists = task.Result.Select(a => a.id + "\t" + a.name).ToList();
-                    Flash($"YouTube Music still lists {name} in your subscriptions");
-                }
                 else
                 {
-                    App.S.YtArtists = task.Result.Select(a => a.id + "\t" + a.name).ToList();
+                    // YouTube's answer says it is over; its list of subscriptions catches up a little later
+                    YtUnfollowed[id] = DateTime.UtcNow;
+                    App.S.YtArtists.RemoveAll(x => x.StartsWith(id + "\t"));
                     Flash($"{name} removed from your favorite artists");
                 }
                 _yt.Remove(new ViewKey(ViewKind.YtAllArtists));
@@ -1166,7 +1168,30 @@ public sealed class LibraryWindow : SkinForm
     int VisibleRows => Math.Max(1, _gridRows.Height / RowH);
     int SideVisible => Math.Max(1, (_sideList.Height - 6 * S) / RowH);
 
+    Rectangle _dockRect;
+    bool _fitQueued;
+
+    /// <summary>Where the main window sits when docked (client pixels), after laying the window out.</summary>
+    public Rectangle DockRect { get { if (LW > 0) DoLayout(); return _dockRect; } }
+
+    /// <summary>The same place on the screen: dropping the main window near it docks it.</summary>
+    public Rectangle DockTargetScreen => RectangleToScreen(DockRect);
+
+    /// <summary>The window lays itself out again (the main window docked or undocked).</summary>
+    public void Relayout() { if (LW > 0) DoLayout(); Invalidate(); }
+
     void DoLayout()
+    {
+        DoLayoutCore();
+        // docked: the main window follows the splitter and the window's size
+        if (App.MainDocked && App.Main.Bounds != _dockRect && !_fitQueued && IsHandleCreated)
+        {
+            _fitQueued = true;
+            BeginInvoke(() => { _fitQueued = false; App.FitDockedMain(); });
+        }
+    }
+
+    void DoLayoutCore()
     {
         EnsureFonts();
         int u = S, pad = 4 * u, btnH = 20 * u;
@@ -1175,8 +1200,13 @@ public sealed class LibraryWindow : SkinForm
         int inner = c.Width - 2 * pad;
         int split = Math.Clamp(App.S.LibSplit * u, 130 * u, Math.Max(130 * u, inner - 240 * u));
 
+        // the main window's place at the top of the sidebar, as wide as it (where it sits when docked)
+        int dockH = (int)Math.Round(split * (double)App.Main.LH / Math.Max(1, App.Main.LW));
+        _dockRect = new Rectangle(c.X + pad, c.Y + pad, split, dockH);
+        int top0 = App.MainDocked ? _dockRect.Bottom + pad : c.Y + pad;
+
         // the sidebar: its header (title, rescan, Add folder / Open file(s), Sort) and the tree
-        _treeCol = new Rectangle(c.X + pad, c.Y + pad, split, c.Height - 2 * pad);
+        _treeCol = new Rectangle(c.X + pad, top0, split, Math.Max(0, c.Bottom - pad - top0));
         int hh = 5 * u + 16 * u + 5 * u + 20 * u + 4 * u + 20 * u + 6 * u;
         _treeHead = new Rectangle(_treeCol.X, _treeCol.Y, _treeCol.Width, hh);
         int bx = _treeHead.X + 5 * u, bw = _treeHead.Width - 10 * u;
@@ -1402,7 +1432,7 @@ public sealed class LibraryWindow : SkinForm
             int tw = TextRenderer.MeasureText(text, _font, Size.Empty, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width;
             if (tw > widest) widest = tw;
         }
-        if (def.Id == "num" && _view.Songs != null) widest += RowH;   // the cover
+        if (def.Id == "num" && _view.Songs != null) widest += RowH;   // the cover (the source icon's room is added on top)
         SaveCols(Resized(cols, i, (widest + 12 * S) / S + 1));
         Invalidate();
         App.SaveLayout();
@@ -1423,6 +1453,7 @@ public sealed class LibraryWindow : SkinForm
         for (int i = 0; i < cols.Count; i++)
         {
             int w = cols[i].w <= Narrow ? cols[i].w * S : Math.Max(24 * S, (int)(cols[i].w * S * f));
+            if (cols[i].def.Id == "num" && ShowsSource && _view?.Songs != null) w += RowH;   // (room for the source icon)
             if (i == cols.Count - 1) w = Math.Max(w, _gridRows.Right - x);
             res.Add((cols[i].def, x, w));
             x += w;
@@ -1668,8 +1699,16 @@ public sealed class LibraryWindow : SkinForm
                 var cell = new Rectangle(x, row.Y, w, row.Height);
                 if (t != null && def.Id == "num")
                 {
+                    // Now playing and the Shuffle mix: where the song comes from, left of its cover
+                    int cx = x;
+                    if (ShowsSource)
+                    {
+                        var ir = new Rectangle(x + 3 * s, row.Y + 1 * s, RowH - 2 * s, RowH - 2 * s);
+                        IconButtons.SourceGlyph(g, ir, SourceOf(t));
+                        cx = ir.Right;
+                    }
                     // Soranix's covers in the # column
-                    var cr = new Rectangle(x + 3 * s, row.Y + 1 * s, RowH - 2 * s, RowH - 2 * s);
+                    var cr = new Rectangle(cx + 3 * s, row.Y + 1 * s, RowH - 2 * s, RowH - 2 * s);
                     CoverThumbs.Draw(g, CoverThumbs.Get(t), cr, C("#1a1d2e"));
                     cell = new Rectangle(cr.Right, row.Y, Math.Max(0, x + w - cr.Right), row.Height);
                 }
@@ -2172,7 +2211,7 @@ public sealed class LibraryWindow : SkinForm
                 case Keys.M when !e.Control && !e.Alt: ShowMyPlaylistsMenu(); break;
                 case Keys.T when !e.Control && !e.Alt: ShowSleepMenu(); break;
                 case Keys.L when !e.Control && !e.Alt && !e.Shift && IsSongList: App.ToggleFavorite(Selected()); break;
-                case Keys.A when e.Alt: GoArtist(Selected().FirstOrDefault()); break;
+                case Keys.A when e.Alt: if (Selected().FirstOrDefault() is { } ga && YtMusic.IsYouTube(ga.Path)) YtGoArtist(ga); else GoArtist(Selected().FirstOrDefault()); break;
                 case Keys.A when !e.Control && !e.Shift && IsSongList: GoAlbum(Selected().FirstOrDefault()); break;
                 case Keys.F when e.Control: _search.Focus(); _search.SelectAll(); break;
                 case Keys.F5: if (IsOnline(_key.Kind)) YtLoad(_key, refresh: true); else App.RescanLibrary(); break;
@@ -2213,11 +2252,33 @@ public sealed class LibraryWindow : SkinForm
         Flash("Copied");
     }
 
+    /// <summary>The lists that mix sources show each song's source (a folder, YouTube, a radio).</summary>
+    bool ShowsSource => _key.Kind is ViewKind.Queue or ViewKind.ShuffleMix;
+
+    static IconButtons.Source SourceOf(Track t) => YtMusic.IsYouTube(t.Path) ? IconButtons.Source.YouTube
+        : RadioBrowser.IsStation(t.Path) || SingleInstance.IsUrl(t.Path) ? IconButtons.Source.Radio : IconButtons.Source.Local;
+
     void GoAlbum(Track? t)
     {
         if (t == null) return;
         var a = LibraryViews.Albums(App.Library).Of(t);
         if (a != null) Navigate(new ViewKey(ViewKind.Album, a.Id));
+    }
+
+    /// <summary>A YouTube Music song's artist: their page in YouTube Music's part of the library.</summary>
+    void YtGoArtist(Track t)
+    {
+        Flash("Finding the artist...");
+        YtMusic.ArtistIdOf(t, CancellationToken.None).ContinueWith(task =>
+        {
+            if (IsDisposed) return;
+            BeginInvoke(() =>
+            {
+                if (task.IsFaulted || task.Result is not { } id) { Flash("YouTube Music has no artist page for " + t.Artist); return; }
+                _ytNames[id] = t.Artist.Split(", ")[0].Trim();
+                Navigate(new ViewKey(ViewKind.YtArtist, id));
+            });
+        }, TaskScheduler.Default);
     }
 
     void GoArtist(Track? t)
@@ -2356,17 +2417,29 @@ public sealed class LibraryWindow : SkinForm
                 if (stations.Count == 1) items.Add(Mi("Copy the stream address", () => { App.CopyText(stations[0].Path); Flash("Copied"); }));
             }
             if (one != null && !SingleInstance.IsUrl(one.Path)) items.Add(Mi("Show in folder", () => App.ShowInFolder(one.Path)));
-            items.Add(new ToolStripSeparator());
-            bool allFav = inLib.Count > 0 && inLib.All(t => t.Rating > 0);
-            items.Add(Mi(allFav ? "Remove from Favorites" : "Add to Favorites", () => App.ToggleFavorite(inLib), "L", inLib.Count > 0));
-            if (IsLibraryList) items.Add(Mi("Remove from library", RemoveSelected, "Del", inLib.Count > 0));
+            // each song gets the menu of where it comes from: local songs the library's, YouTube Music
+            // songs YouTube Music's, stations Radio's (a mixed selection gets each part)
+            bool onlyOnline = any && tracks.All(t => SingleInstance.IsUrl(t.Path));
+            if (!onlyOnline)
+            {
+                items.Add(new ToolStripSeparator());
+                bool allFav = inLib.Count > 0 && inLib.All(t => t.Rating > 0);
+                items.Add(Mi(allFav ? "Remove from Favorites" : "Add to Favorites", () => App.ToggleFavorite(inLib), "L", inLib.Count > 0));
+                if (IsLibraryList) items.Add(Mi("Remove from library", RemoveSelected, "Del", inLib.Count > 0));
+            }
             items.Add(new ToolStripSeparator());
             items.Add(Sub("Sleep timer", "T", App.SleepMenuItems()));
             items.Add(new ToolStripSeparator());
-            items.Add(Mi("Go to artist", () => GoArtist(one), "Alt+A", one != null && one.GroupArtist.Length > 0));
-            items.Add(Mi("Go to album", () => GoAlbum(one), "A", one != null && LibraryViews.Albums(App.Library).Of(one) != null));
-            if (one != null && YtMusic.IsYouTube(one.Path))
-                items.Add(Mi("Add artist to Favorites", () => YtFollowArtists(new[] { one }), enabled: YtAccount.SignedIn && one.Artist.Length > 0));
+            bool oneYt = one != null && YtMusic.IsYouTube(one.Path), oneStation = one != null && RadioBrowser.IsStation(one.Path);
+            if (oneYt)
+                items.Add(Mi("Go to artist", () => YtGoArtist(one!), "Alt+A", one!.Artist.Length > 0));
+            else if (!oneStation && !onlyOnline)
+            {
+                items.Add(Mi("Go to artist", () => GoArtist(one), "Alt+A", one != null && one.GroupArtist.Length > 0));
+                items.Add(Mi("Go to album", () => GoAlbum(one), "A", one != null && LibraryViews.Albums(App.Library).Of(one) != null));
+            }
+            if (oneYt)
+                items.Add(Mi("Add artist to Favorites", () => YtFollowArtists(new[] { one! }), enabled: YtAccount.SignedIn && one!.Artist.Length > 0));
             else if (tracks.Count > 1 && tracks.Any(t => YtMusic.IsYouTube(t.Path)))
                 items.Add(Mi("Add all artists to Favorites", () => YtFollowArtists(tracks), enabled: YtAccount.SignedIn && tracks.Any(t => t.Artist.Length > 0)));
             items.Add(new ToolStripSeparator());

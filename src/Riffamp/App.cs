@@ -121,7 +121,16 @@ public sealed class App : IDisposable
             if (S.NpVisible) NpWin.Show();
             if (S.VideoVisible) { PlaceVideo(); VideoWin.Show(); }
             ApplySettings();
-            Main.Activate();
+            if (S.MainDocked && LibWin.Visible) DockMain(); else S.MainDocked = false;
+            if (Environment.GetEnvironmentVariable("RIFFAMP_TEST_DOCK") == "cycle")
+            {
+                // debug: undocks after 3 s and docks again after 6 s (to check both ways)
+                var t = new Timer { Interval = 3000 };
+                int n = 0;
+                t.Tick += (_, _) => { if (++n == 1) UndockMain(); else { DockMain(); t.Dispose(); } };
+                t.Start();
+            }
+            TopWindow.Activate();
             Main.TrackChanged();
             if (args.Length > 0) OpenArgs(args);
             else if (S.ResumeOnStart && Pl.Current >= 0)
@@ -135,6 +144,14 @@ public sealed class App : IDisposable
         {
             if (Main.WindowState == FormWindowState.Minimized && S.TaskbarMode == 1) HideToTray();
         };
+        LibWin.Resize += (_, _) =>
+        {
+            if (MainDocked && LibWin.WindowState == FormWindowState.Minimized && S.TaskbarMode == 1) HideToTray();
+        };
+        LibWin.Activated += (_, _) => { if (MainDocked) Main.Invalidate(); };
+        LibWin.Deactivate += (_, _) => { if (MainDocked) Main.Invalidate(); };
+        Windows.Dragging += OnWindowDragging;
+        Windows.Dropped += OnWindowDropped;
         Main.FormClosing += (_, _) => SaveAll();
 
         _timer = new Timer { Interval = 200 };
@@ -646,6 +663,7 @@ public sealed class App : IDisposable
 
     public void ToggleLibrary()
     {
+        if (LibWin.Visible && MainDocked) UndockMain();   // (the main window must not go with it)
         if (LibWin.Visible) LibWin.Hide(); else LibWin.Show();
         S.LibVisible = LibWin.Visible;
         Main.Invalidate();
@@ -680,8 +698,8 @@ public sealed class App : IDisposable
         var at = new Point(S.VideoX, S.VideoY);
         if (S.VideoX != int.MinValue && OnScreen(at)) { VideoWin.Location = at; return; }
         var wa = Screen.FromControl(Main).WorkingArea;
-        int x = Main.Right, y = Main.Top;
-        if (x + VideoWin.Width > wa.Right) x = Math.Max(wa.Left, Main.Left - VideoWin.Width);
+        int x = TopWindow.Right, y = TopWindow.Top;
+        if (x + VideoWin.Width > wa.Right) x = Math.Max(wa.Left, TopWindow.Left - VideoWin.Width);
         VideoWin.Location = new Point(x, Math.Clamp(y, wa.Top, Math.Max(wa.Top, wa.Bottom - VideoWin.Height)));
     }
 
@@ -707,7 +725,7 @@ public sealed class App : IDisposable
     void SetTopMost(bool on)
     {
         S.OnTop = on;
-        foreach (var w in Windows.Windows) if (w.TopMost != on) w.TopMost = on;
+        foreach (var w in Windows.Windows) if (w.TopLevel && w.TopMost != on) w.TopMost = on;
         if (_prefs != null) _prefs.TopMost = on;
     }
 
@@ -788,12 +806,107 @@ public sealed class App : IDisposable
 
     public void ResetPlayCounts() => Library.ResetStats();
 
+    // ---------------------------------------------------------------- the main window inside the library
+
+    /// <summary>The main window sits inside the library, left of its splitter, above its tree.</summary>
+    public bool MainDocked { get; private set; }
+
+    /// <summary>The window that stands for the app (taskbar, minimize, tray): the library while the main window is inside it.</summary>
+    public Form TopWindow => MainDocked ? LibWin : Main;
+
+    DockHint? _hint;
+
+    bool NearDock(out Rectangle target)
+    {
+        target = Rectangle.Empty;
+        if (MainDocked || !LibWin.Visible || !Main.TopLevel) return false;
+        target = LibWin.DockTargetScreen;
+        int reach = 40 * Scale;
+        return Math.Abs(Main.Left - target.Left) <= reach && Math.Abs(Main.Top - target.Top) <= reach;
+    }
+
+    // dragging the main window to the library's top-left corner shows where it would go
+    void OnWindowDragging(SkinForm f)
+    {
+        if (f != Main) return;
+        if (NearDock(out var t)) { _hint ??= new DockHint(); _hint.ShowAt(t); }
+        else _hint?.Hide();
+    }
+
+    void OnWindowDropped(SkinForm f)
+    {
+        if (f != Main) return;
+        bool dock = _hint is { Visible: true } && NearDock(out _);
+        _hint?.Hide();
+        if (dock) DockMain();
+    }
+
+    public void DockMain()
+    {
+        if (MainDocked) return;
+        if (!LibWin.Visible) { LibWin.Show(); S.LibVisible = true; }
+        if (Main.WindowState != FormWindowState.Normal) Main.WindowState = FormWindowState.Normal;
+        RecordLayout();   // (where it was, to go back there)
+        MainDocked = true;
+        // the library becomes the window the others belong to and the one on the taskbar
+        foreach (var w in new SkinForm[] { EqWin, NpWin, VideoWin }) w.Owner = null;
+        LibWin.Owner = null;
+        Main.ShowInTaskbar = false;
+        Main.TopLevel = false;
+        LibWin.Controls.Add(Main);
+        foreach (var w in new SkinForm[] { EqWin, NpWin, VideoWin }) w.Owner = LibWin;
+        ApplyTaskbar();
+        Main.Show();
+        Main.BringToFront();
+        LibWin.Relayout();
+        FitDockedMain();
+        SaveLayout();
+    }
+
+    /// <summary>Docked: the main window as wide as the library's sidebar, at its top.</summary>
+    public void FitDockedMain()
+    {
+        if (!MainDocked) return;
+        var r = LibWin.DockRect;
+        if (r.Width <= 0) return;
+        Main.SetZoomFree(r.Width / (double)Main.LW);
+        Main.Location = r.Location;
+        Main.Invalidate();
+    }
+
+    public void UndockMain()
+    {
+        if (!MainDocked) return;
+        var lib = LibWin.Bounds;
+        LibWin.Controls.Remove(Main);
+        MainDocked = false;
+        Main.TopLevel = true;
+        Main.SetZoom(S.MainZoom);
+        // back where it was before, else just above the library
+        var at = new Point(S.MainX, S.MainY);
+        if (S.MainX == int.MinValue || !OnScreen(at) || lib.IntersectsWith(new Rectangle(at, Main.Size)))
+        {
+            var wa = Screen.FromRectangle(lib).WorkingArea;
+            at = new Point(lib.Left, Math.Max(wa.Top, lib.Top - Main.Height));
+        }
+        Main.Location = at;
+        foreach (var w in new SkinForm[] { EqWin, NpWin, VideoWin, LibWin }) w.Owner = null;
+        LibWin.ShowInTaskbar = false;
+        ApplyTaskbar();
+        Main.Show();
+        foreach (var w in new SkinForm[] { EqWin, LibWin, NpWin, VideoWin }) w.Owner = Main;
+        SetTopMost(S.OnTop);
+        LibWin.Relayout();
+        Main.Activate();
+        SaveLayout();
+    }
+
     // ---------------------------------------------------------------- taskbar, tray, hotkeys, folder watching
 
     void ApplyTaskbar()
     {
         bool taskbar = S.TaskbarMode != 1, tray = S.TaskbarMode != 0;
-        if (Main.ShowInTaskbar != taskbar) Main.ShowInTaskbar = taskbar;
+        if (TopWindow.ShowInTaskbar != taskbar) TopWindow.ShowInTaskbar = taskbar;
         if (tray && _tray == null)
         {
             var m = new ContextMenuStrip();
@@ -835,11 +948,12 @@ public sealed class App : IDisposable
 
     void ShowFromTray()
     {
+        if (MainDocked) LibWin.Show();
         Main.Show();
-        if (Main.WindowState == FormWindowState.Minimized) Main.WindowState = FormWindowState.Normal;
+        if (TopWindow.WindowState == FormWindowState.Minimized) TopWindow.WindowState = FormWindowState.Normal;
         if (S.EqVisible) EqWin.Show();
         if (S.LibVisible) LibWin.Show();
-        Main.Activate();
+        TopWindow.Activate();
     }
 
     void ApplyHotkeys()
@@ -1026,8 +1140,8 @@ public sealed class App : IDisposable
             if (!enqueue)
             {
                 if (!Main.Visible) ShowFromTray();
-                if (Main.WindowState == FormWindowState.Minimized) Main.WindowState = FormWindowState.Normal;
-                Main.Activate();
+                if (TopWindow.WindowState == FormWindowState.Minimized) TopWindow.WindowState = FormWindowState.Normal;
+                TopWindow.Activate();
             }
             OpenArgs(files);
         });
@@ -1363,6 +1477,8 @@ public sealed class App : IDisposable
             Item("Folder...", () => OpenFolderDialog(true), keys: "Shift+L")));
         m.Items.Add(new ToolStripSeparator());
         m.Items.Add(Item("Library", ToggleLibrary, LibWin.Visible, "Alt+E"));
+        if (MainDocked) m.Items.Add(Item("Undock main window", UndockMain));
+        else if (LibWin.Visible) m.Items.Add(Item("Dock main window in the library", DockMain));
         m.Items.Add(Item("Equalizer", ToggleEq, EqWin.Visible, "Alt+G"));
         m.Items.Add(Item("Now Playing", ToggleNowPlaying, NpWin.Visible, "Alt+N"));
         m.Items.Add(Item("Video", ToggleVideo, VideoWin.Visible, "Alt+V"));
@@ -1429,7 +1545,7 @@ public sealed class App : IDisposable
     {
         if (Main.WindowState == FormWindowState.Normal)
         {
-            S.MainX = Main.Left; S.MainY = Main.Top;
+            if (!MainDocked) { S.MainX = Main.Left; S.MainY = Main.Top; }
             S.EqX = EqWin.Left; S.EqY = EqWin.Top;
             S.LibX = LibWin.Left; S.LibY = LibWin.Top;
             if (NpWin.Visible) { S.NpX = NpWin.Left; S.NpY = NpWin.Top; }
@@ -1442,7 +1558,9 @@ public sealed class App : IDisposable
         S.EqVisible = EqWin.Visible;
         S.LibVisible = LibWin.Visible;
         S.LibW = LibWin.LW; S.LibH = LibWin.LH;
-        S.MainZoom = Main.CustomZoom; S.EqZoom = EqWin.CustomZoom;
+        if (!MainDocked) S.MainZoom = Main.CustomZoom;
+        S.EqZoom = EqWin.CustomZoom;
+        S.MainDocked = MainDocked;
     }
 
     /// <summary>After a window was moved or resized, a splitter or a column dragged: the layout is kept at once.</summary>
@@ -1515,6 +1633,16 @@ public sealed class App : IDisposable
         }
         LibWin.ShowView(new ViewKey(ViewKind.Albums));
         Save(LibWin, "library-albums.png");
+        // Now playing with songs from each source (their icons)
+        if (Library.Tracks.Count > 0)
+        {
+            var mix = Library.Tracks.Take(2).Select(t => t.ToPlaylistItem()).ToList();
+            mix.Add(new PlaylistItem("https://music.youtube.com/watch?v=dQw4w9WgXcQ") { Title = "YouTube song" });
+            mix.Add(new PlaylistItem("http://stream.example/radio") { Title = "A radio station" });
+            Pl.Add(mix);
+            LibWin.ShowView(new ViewKey(ViewKind.Queue));
+            Save(LibWin, "library-queue.png");
+        }
         LibWin.SetLogicalSize(640, 500);
         LibWin.ShowView(new ViewKey(ViewKind.AllSongs));
         WithCovers(LibWin, "library-tall.png");

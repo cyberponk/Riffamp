@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.4.0 - 2026-12-17 - Dock main window, source icons
+
+### Added
+- Dock the main window inside the library: drag it onto the library's top-left corner (a dashed outline shows where it goes) and let go, or right-click > "Dock main window in the library". It sits above the sidebar's buttons, as wide as the sidebar (it follows the splitter), and the buttons and tree move down. Right-click > "Undock main window" puts it back. While docked the library is the window on the taskbar; hiding the library undocks first
+- Now playing and Shuffle mix show where each song comes from, left of its cover: a yellow folder (local), YouTube's badge, or a radio
+- Debug: RIFFAMP_TEST_DOCK=cycle undocks and docks again after start (to check both ways)
+
+### Changed
+- The songs menu follows each song's source in every list: local-library items (Favorites, Remove from library, Go to album) only for local songs; for a YouTube Music song "Go to artist" (and Alt+A) opens its YouTube Music artist page
+
+### Fixed
+- An unfollowed artist came back in Artists until a manual reload: YouTube's list of subscriptions lags behind its answer. Riffamp now trusts the answer and keeps the artist out of reloads for 30 minutes
+- Resizing a window now snaps to the windows it touches that don't move: the equalizer right of the main window snaps to the main window's bottom (same height)
+
 ## v0.3.0 - 2026-12-17 - Skinned popups, list follows song
 
 ### Added

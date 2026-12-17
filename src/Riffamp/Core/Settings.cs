@@ -114,6 +114,7 @@ public sealed class Settings
 
     public string? Skin { get; set; }
     public int Scale { get; set; }            // 0 = follow the screen's DPI
+    public bool MainDocked { get; set; }      // the main window sits inside the library, above its tree
     public double MainZoom { get; set; }      // 0 = follow Scale; else free zoom from the grip
     public double EqZoom { get; set; }
     public bool TimeRemaining { get; set; }

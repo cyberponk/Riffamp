@@ -21,8 +21,13 @@ public sealed class WindowManager
 
     public IReadOnlyList<SkinForm> Windows => _windows;
 
+    /// <summary>A window is being dragged (after each move), and was let go.</summary>
+    public event Action<SkinForm>? Dragging, Dropped;
+    SkinForm? _dragged;
+
     public void BeginDrag(SkinForm f)
     {
+        _dragged = f;
         _startCursor = Cursor.Position;
         _startLoc = f.Location;
         _group.Clear();
@@ -30,7 +35,11 @@ public sealed class WindowManager
             foreach (var w in Docked(f)) _group.Add((w, w.Location));
     }
 
-    public void EndDrag() => _group.Clear();
+    public void EndDrag()
+    {
+        _group.Clear();
+        if (_dragged is { } f) { _dragged = null; Dropped?.Invoke(f); }
+    }
 
     public void DragTo(SkinForm f)
     {
@@ -40,6 +49,7 @@ public sealed class WindowManager
         f.Location = r.Location;
         int dx = r.X - _startLoc.X, dy = r.Y - _startLoc.Y;
         foreach (var (w, l) in _group) w.Location = new Point(l.X + dx, l.Y + dy);
+        Dragging?.Invoke(f);
     }
 
     Rectangle _resStart;
@@ -50,7 +60,10 @@ public sealed class WindowManager
     {
         _resStart = f.Bounds;
         _resGroup.Clear();
-        foreach (var w in Docked(f)) _resGroup.Add((w, w.Location));
+        // only those right of it or below it move; the others (the main window left of the equalizer)
+        // stay where they are and its edges snap to theirs
+        foreach (var w in Docked(f))
+            if (w.Left >= _resStart.Right - 1 || w.Top >= _resStart.Bottom - 1) _resGroup.Add((w, w.Location));
     }
 
     public void ResizeTo(SkinForm f)
@@ -75,7 +88,7 @@ public sealed class WindowManager
         void Try(int t) { if (Math.Abs(t - edge) < Math.Abs(best)) { best = t - edge; result = t; } }
         foreach (var w in _windows)
         {
-            if (w == f || !w.Visible || _resGroup.Any(g => g.form == w)) continue;
+            if (w == f || !w.Visible || !w.TopLevel || _resGroup.Any(g => g.form == w)) continue;
             var t = w.Bounds;
             if (x) { if (r.Top <= t.Bottom + SnapDistance && r.Bottom >= t.Top - SnapDistance) { Try(t.Left); Try(t.Right); } }
             else if (r.Left <= t.Right + SnapDistance && r.Right >= t.Left - SnapDistance) { Try(t.Top); Try(t.Bottom); }
@@ -95,7 +108,7 @@ public sealed class WindowManager
             grew = false;
             foreach (var w in _windows)
             {
-                if (!w.Visible || set.Contains(w)) continue;
+                if (!w.Visible || !w.TopLevel || set.Contains(w)) continue;
                 if (set.Any(s => Touches(s.Bounds, w.Bounds))) { set.Add(w); grew = true; }
             }
         }
@@ -116,7 +129,7 @@ public sealed class WindowManager
 
         foreach (var w in _windows)
         {
-            if (w == f || !w.Visible || _group.Any(g => g.form == w)) continue;
+            if (w == f || !w.Visible || !w.TopLevel || _group.Any(g => g.form == w)) continue;
             var t = w.Bounds;
             bool vertNear = r.Top <= t.Bottom + SnapDistance && r.Bottom >= t.Top - SnapDistance;
             bool horzNear = r.Left <= t.Right + SnapDistance && r.Right >= t.Left - SnapDistance;
@@ -143,11 +156,13 @@ public sealed class WindowManager
     /// <summary>After a scale change: every window keeps its place relative to the main window.</summary>
     public void Rescale(int oldScale, int newScale)
     {
-        if (_main == null) return;
-        var origin = _main.Location;
+        // (the main window inside the library: the library is the one the others keep their place to)
+        var anchor = _main is { TopLevel: true } ? _main : _windows.FirstOrDefault(w => w.TopLevel && w.Controls.Contains(_main!));
+        if (anchor == null) return;
+        var origin = anchor.Location;
         foreach (var w in _windows)
         {
-            if (w != _main)
+            if (w != anchor && w.TopLevel)
             {
                 var rel = new Point(w.Left - origin.X, w.Top - origin.Y);
                 w.Location = new Point(origin.X + rel.X * newScale / oldScale, origin.Y + rel.Y * newScale / oldScale);

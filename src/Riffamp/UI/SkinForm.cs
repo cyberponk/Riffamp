@@ -73,6 +73,9 @@ public abstract class SkinForm : Form
         Invalidate();
     }
 
+    /// <summary>Any zoom, smaller than 1 too (the main window inside the library, as wide as its tree).</summary>
+    public void SetZoomFree(double z) { _zoom = Math.Max(0.25, z); SetLogicalSize(LW, LH); }
+
     /// <summary>Back to the app's scale (Size menu, Ctrl+D).</summary>
     public void Rescale() { _zoom = 0; SetLogicalSize(LW, LH); }
 
@@ -118,7 +121,7 @@ public abstract class SkinForm : Form
     /// </summary>
     protected override void WndProc(ref Message m)
     {
-        if (Zoomable)
+        if (Zoomable && TopLevel)
         {
             switch (m.Msg)
             {
@@ -389,10 +392,11 @@ public abstract class SkinForm : Form
     /// <summary>A point in skin pixels, on the screen (to open menus at).</summary>
     protected Point ToScreenL(int x, int y) => PointToScreen(new Point((int)(x * Zoom), (int)(y * Zoom)));
 
-    protected bool IsActive => ActiveForm == this;
+    protected bool IsActive => ActiveForm == this || !TopLevel && ActiveForm != null && ActiveForm == TopLevelControl;
 
     protected void BeginMove()
     {
+        if (!TopLevel) return;   // (inside the library: it stays there until undocked)
         _moving = true;
         App.Windows.BeginDrag(this);
     }
