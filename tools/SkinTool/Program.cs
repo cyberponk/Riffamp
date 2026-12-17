@@ -113,7 +113,7 @@ static class Rebrand
         return a;
     }
 
-    /// <summary>"RINAMP EQUALIZER" -> "EQUALIZER": keeps the last word of the equalizer's titles, centred.</summary>
+    /// <summary>"NEWAMP EQUALIZER" -> "EQUALIZER": keeps the last word of the equalizer's titles, centred.</summary>
     public static void EqTitle(string inWsz, string outWsz)
     {
         var files = ReadZip(inWsz);
@@ -188,6 +188,27 @@ static class Rebrand
         File.Move(tmp, wsz, overwrite: true);
     }
 
+    /// <summary>The letters of a title: runs of columns with ink, split where a column has none.</summary>
+    static List<(int from, double[,] a)> Glyphs(double[,] alpha)
+    {
+        var list = new List<(int, double[,])>();
+        int w = alpha.GetLength(0), h = alpha.GetLength(1);
+        bool Ink(int x) { for (int j = 0; j < h; j++) if (alpha[x, j] > 0.15) return true; return false; }
+        int x0 = -1;
+        for (int x = 0; x <= w; x++)
+        {
+            bool ink = x < w && Ink(x);
+            if (ink && x0 < 0) x0 = x;
+            if (!ink && x0 >= 0)
+            {
+                var a = new double[x - x0, h];
+                for (int i = 0; i < x - x0; i++) for (int j = 0; j < h; j++) a[i, j] = alpha[x0 + i, j];
+                list.Add((x0, a)); x0 = -1;
+            }
+        }
+        return list;
+    }
+
     public static void Run(string inWsz, string outWsz)
     {
         var files = new Dictionary<string, (string name, byte[] data)>(StringComparer.OrdinalIgnoreCase);
@@ -202,14 +223,20 @@ static class Rebrand
         Bitmap Load(string n) { using var ms = new MemoryStream(files[n].data); using var b0 = new Bitmap(ms); return new Bitmap(b0); }
         var bmps = new Dictionary<string, Bitmap>(StringComparer.OrdinalIgnoreCase);
 
-        // the R: last letter of EQUALIZER in the active equalizer title
+        // the original titles read "WINAMP ..." in a fixed pixel font: its letters, by column from the W
+        // (W 0-7, I 9-10, N 12-16, A 19-23, M 25-31, P 33-38), are put back as N E W A M P, the E taken
+        // from EQUALIZER in the equalizer's title (43-47 from its W)
+        (int at, int w)[] Letter = { (0, 8), (9, 2), (12, 5), (19, 5), (25, 7), (33, 6) };   // W I N A M P
+        const int Wd = 39;   // "WINAMP" wide
+        double[,] Slice(double[,] a, int from, int w)
+        {
+            var o = new double[w, Rows];
+            for (int i = 0; i < w; i++) for (int j = 0; j < Rows; j++) o[i, j] = a[from + i, j];
+            return o;
+        }
         var eq = Load("eqmain.bmp");
-        var eqFg = TextColor(eq, 139, 95, 187);
-        var eqA = Alpha(eq, 139, 95, 187, 92, 190, eqFg);
-        int rStart = 182 - 95, rW = 6;                     // the R is x 182..187
-        var rA = new double[rW, Rows];
-        for (int i = 0; i < rW; i++) for (int j = 0; j < Rows; j++) rA[i, j] = eqA[rStart + i, j];
-        Console.WriteLine($"R glyph: {rW} px wide");
+        var eqA = Alpha(eq, 139, 95, 187, 92, 190, TextColor(eq, 139, 95, 187));
+        var eGlyph = Slice(eqA, 43, 5);
         eq.Dispose();
 
         foreach (var (bmpName, row, w0, w1, end, bgL, bgR) in Spots)
@@ -217,13 +244,23 @@ static class Rebrand
             if (!files.ContainsKey(bmpName)) continue;
             if (!bmps.TryGetValue(bmpName, out var b)) bmps[bmpName] = b = Load(bmpName);
             var fg = TextColor(b, row, w0, end);
-            var restA = Alpha(b, row, w1 + 1, end, bgL, bgR, fg);       // gap + "INAMP ..."
-            int oldW = end - w0 + 1, newW = oldW - (w1 - w0 + 1) + rW;
+            var allA = Alpha(b, row, w0, end, bgL, bgR, fg);
+            var L = Letter.Select(l => Slice(allA, l.at, l.w)).ToArray();
+            var word = new[] { L[2], eGlyph, L[0], L[3], L[4], L[5] };          // N E W A M P
+            int restW = allA.GetLength(0) - Wd;                                 // " EQUALIZER", " PLAYLIST"...
+            int newW = word.Sum(x => x.GetLength(0)) + (word.Length - 1) + restW;
+            int oldW = end - w0 + 1;
             int start = w0 + (oldW - newW) / 2;
             for (int x = w0; x <= end; x++) for (int j = 0; j < Rows; j++) b.SetPixel(x, row + j, Bg(b, x, row + j, bgL, bgR));
-            void Put(int x, int j, double al) { if (al > 0) b.SetPixel(x, row + j, Lerp(Bg(b, x, row + j, bgL, bgR), fg, al)); }
-            for (int i = 0; i < rW; i++) for (int j = 0; j < Rows; j++) Put(start + i, j, rA[i, j]);
-            for (int i = 0; i < restA.GetLength(0); i++) for (int j = 0; j < Rows; j++) Put(start + rW + i, j, restA[i, j]);
+            void Put(int x, int j, double al) { if (al > 0 && x > bgL && x < bgR) b.SetPixel(x, row + j, Lerp(Bg(b, x, row + j, bgL, bgR), fg, al)); }
+            int at = start;
+            foreach (var a in word)
+            {
+                for (int i = 0; i < a.GetLength(0); i++) for (int j = 0; j < Rows; j++) Put(at + i, j, a[i, j]);
+                at += a.GetLength(0) + 1;
+            }
+            at -= 1;
+            for (int i = 0; i < restW; i++) for (int j = 0; j < Rows; j++) Put(at + i, j, allA[Wd + i, j]);
             Console.WriteLine($"{bmpName} row {row}: fg #{fg.ToArgb() & 0xFFFFFF:X6}, text {w0}-{end} -> {start}-{start + newW - 1}");
         }
 

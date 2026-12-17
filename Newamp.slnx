@@ -1,0 +1,5 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Newamp/Newamp.csproj" />
+  </Folder>
+</Solution>

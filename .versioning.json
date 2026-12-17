@@ -1,0 +1,10 @@
+{
+  "version_files": [
+    "src/Newamp/Newamp.csproj",
+    "src/Launcher/Launcher.csproj"
+  ],
+  "build_command": "build.cmd",
+  "copy_build": false,
+  "build_output": "",
+  "releases_dir": "Releases"
+}

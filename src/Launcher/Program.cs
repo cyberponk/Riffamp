@@ -12,17 +12,17 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-namespace RinampLauncher;
+namespace NewampLauncher;
 
 /// <summary>
-/// Starts Rinamp.App.exe with a .NET runtime it can use. Where it looks, in order: DOTNET_ROOT,
-/// the folders listed in dotnet.path next to this file, Rinamp's own copy in %LOCALAPPDATA%\Rinamp\dotnet,
+/// Starts Newamp.App.exe with a .NET runtime it can use. Where it looks, in order: DOTNET_ROOT,
+/// the folders listed in dotnet.path next to this file, Newamp's own copy in %LOCALAPPDATA%\Newamp\dotnet,
 /// the system-wide .NET. When none has the version needed, it asks once, then downloads the official
-/// runtime zips from Microsoft into Rinamp's own folder (no administrator rights, nothing system-wide).
+/// runtime zips from Microsoft into Newamp's own folder (no administrator rights, nothing system-wide).
 /// </summary>
 static class Program
 {
-    const string AppExe = "Rinamp.App.exe";
+    const string AppExe = "Newamp.App.exe";
     const string Feed = "https://builds.dotnet.microsoft.com/dotnet";
 
     [STAThread]
@@ -34,35 +34,35 @@ static class Program
         string app = Path.Combine(dir, AppExe);
         if (!File.Exists(app))
         {
-            MessageBox.Show($"{AppExe} is missing from {dir}.\n\nPlease reinstall Rinamp.", "Rinamp", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show($"{AppExe} is missing from {dir}.\n\nPlease reinstall Newamp.", "Newamp", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
-        int major = NeededMajor(Path.Combine(dir, "Rinamp.App.runtimeconfig.json"));
+        int major = NeededMajor(Path.Combine(dir, "Newamp.App.runtimeconfig.json"));
 
         string root = Candidates(dir).FirstOrDefault(r => Has(r, major));
         if (root == null)
         {
-            // only the very first start of a Rinamp that only asks to close needs nothing
+            // only the very first start of a Newamp that only asks to close needs nothing
             if (args.Any(a => a.Equals("/EXIT", StringComparison.OrdinalIgnoreCase))) return 0;
             string target = OwnRuntimeDir();
             var answer = MessageBox.Show(
-                $"Rinamp needs the .NET {major} Desktop Runtime, which is not on this computer yet.\n\n" +
-                $"Download it now from Microsoft (about 75 MB) and set it up for Rinamp?\n\n" +
+                $"Newamp needs the .NET {major} Desktop Runtime, which is not on this computer yet.\n\n" +
+                $"Download it now from Microsoft (about 75 MB) and set it up for Newamp?\n\n" +
                 $"It goes in {target}. Nothing is installed system-wide and no administrator rights are needed.",
-                "Rinamp", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                "Newamp", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
             if (answer != DialogResult.Yes) return 1;
             using (var f = new InstallForm(major, target))
             {
                 Application.Run(f);
                 if (f.Error != null)
                 {
-                    MessageBox.Show("The .NET runtime could not be set up:\n\n" + f.Error.Message, "Rinamp", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show("The .NET runtime could not be set up:\n\n" + f.Error.Message, "Newamp", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     return 1;
                 }
             }
             if (!Has(target, major))
             {
-                MessageBox.Show("The downloaded runtime is not complete. Please start Rinamp again.", "Rinamp", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show("The downloaded runtime is not complete. Please start Newamp again.", "Newamp", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return 1;
             }
             root = target;
@@ -77,7 +77,7 @@ static class Program
         try { Process.Start(psi); }
         catch (Exception e)
         {
-            MessageBox.Show("Rinamp could not start:\n\n" + e.Message, "Rinamp", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show("Newamp could not start:\n\n" + e.Message, "Newamp", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
         return 0;
@@ -96,8 +96,8 @@ static class Program
     }
 
     static string OwnRuntimeDir() =>
-        Environment.GetEnvironmentVariable("RINAMP_RUNTIME") is { Length: > 0 } d ? Path.GetFullPath(d)
-        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Rinamp", "dotnet");
+        Environment.GetEnvironmentVariable("NEWAMP_RUNTIME") is { Length: > 0 } d ? Path.GetFullPath(d)
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Newamp", "dotnet");
 
     static IEnumerable<string> Candidates(string dir)
     {
@@ -163,7 +163,7 @@ static class Program
         public InstallForm(int major, string target)
         {
             _major = major; _target = target;
-            Text = "Rinamp";
+            Text = "Newamp";
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = MinimizeBox = false;
@@ -190,12 +190,12 @@ static class Program
         async Task Install()
         {
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-            var tmp = Path.Combine(Path.GetTempPath(), "Rinamp-runtime-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            var tmp = Path.Combine(Path.GetTempPath(), "Newamp-runtime-" + Guid.NewGuid().ToString("N").Substring(0, 8));
             Directory.CreateDirectory(tmp);
             try
             {
                 using var wc = new WebClient();
-                wc.Headers[HttpRequestHeader.UserAgent] = "Rinamp";
+                wc.Headers[HttpRequestHeader.UserAgent] = "Newamp";
                 _label.Text = "Looking for the latest .NET " + _major + "...";
                 string ver = (await wc.DownloadStringTaskAsync($"{Feed}/WindowsDesktop/{_major}.0/latest.version")).Trim().Split('\n').Last().Trim();
                 if (!Regex.IsMatch(ver, @"^\d+\.\d+\.\d+")) throw new Exception("Unexpected version from Microsoft: " + ver);
@@ -236,7 +236,7 @@ static class Program
                     Directory.Move(staging, _target);
                 });
                 _bar.Value = 1000;
-                _label.Text = "Done. Starting Rinamp...";
+                _label.Text = "Done. Starting Newamp...";
             }
             finally
             {
