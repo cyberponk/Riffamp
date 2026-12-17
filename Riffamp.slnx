@@ -1,5 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Riffamp/Riffamp.csproj" />
+    <Project Path="src/Launcher/Launcher.csproj" />
+    <Project Path="src/Setup/Setup.csproj" />
   </Folder>
 </Solution>

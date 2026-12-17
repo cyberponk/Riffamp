@@ -1,7 +1,8 @@
 {
   "version_files": [
     "src/Riffamp/Riffamp.csproj",
-    "src/Launcher/Launcher.csproj"
+    "src/Launcher/Launcher.csproj",
+    "src/Setup/Setup.csproj"
   ],
   "build_command": "N:\\Claude\\Riffamp\\build.cmd",
   "copy_build": false,

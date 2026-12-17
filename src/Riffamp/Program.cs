@@ -7,6 +7,13 @@ static class Program
     [STAThread]
     static int Main(string[] args)
     {
+        // The uninstaller: takes Riffamp out of Explorer's menus (Riffamp --unregister; only when they point at this copy)
+        if (args.Length == 1 && args[0] == "--unregister")
+        {
+            try { if (UI.FileTypes.IsRegistered()) UI.FileTypes.Unregister(Core.Playlist.AudioExtensions.Concat(Core.Playlist.PlaylistExtensions)); } catch { }
+            return 0;
+        }
+
         // Debug helper: render the windows to PNG files and exit (Riffamp --render <dir> [files...])
         if (args.Length >= 2 && args[0] == "--render")
         {

@@ -113,6 +113,21 @@ open playlist / Now playing. Q add to queue · E enqueue · M My playlists · L 
 A go to album · Alt+A go to artist · Ctrl+C copy "Artist - Title" · Ctrl+F search · Tab tree ↔ list ·
 Backspace back · F5 rescan.
 
+## Install
+
+`Riffamp-<version>-Setup.exe` installs Riffamp for your user account (no administrator rights) in
+`%LOCALAPPDATA%\Programs\Riffamp`, with a Start menu shortcut and an entry in Windows' installed apps.
+.NET comes with it. One setup serves both 64-bit platforms: it installs the x64 or the ARM64 build to
+suit the computer. Uninstalling keeps your settings and library unless you tick the box to delete them.
+Silent: `/S`, with `/D=<folder>` for another folder; `Uninstall.exe /S` to remove it.
+
+| Platform | Status |
+|---|---|
+| Windows 10/11 x64 | tested |
+| Windows 11 ARM64 | built, not yet tested on an ARM computer; Monkey's Audio (.ape) does not play (its library is x64 only); the other decoders and yt-dlp run under Windows' x64 emulation |
+| Windows x86 (32-bit) | not built: the decoders and yt-dlp are 64-bit only |
+| Linux, macOS | not yet (the player is WinForms) |
+
 ## Build and run
 
 Needs the [.NET 10 SDK](https://dotnet.microsoft.com/download). `build.cmd` uses `DOTNET_ROOT` when set,
@@ -124,6 +139,7 @@ run.cmd          rem closes the running Riffamp, rebuilds if the code changed, s
 run.cmd build    rem the same, always rebuilding
 build.cmd        rem Release build into publish\fd
 build.cmd sc     rem one self-contained Riffamp.exe (~49 MB, nothing to install, ~40 MB more RAM)
+build.cmd setup  rem publish\Riffamp-<version>-Setup.exe: self-contained x64 + ARM64 installer (src\Setup)
 ```
 
 `publish\fd` holds `Riffamp.exe`, a small starter on .NET Framework 4.8 (part of Windows), and the player,

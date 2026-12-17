@@ -1,6 +1,7 @@
 @echo off
 rem build.cmd     -> publish\fd  (Riffamp.exe starter + Riffamp.App.exe player; the starter gets .NET 10 when missing)
 rem build.cmd sc  -> publish\sc  (one self-contained Riffamp.exe, no .NET needed)
+rem build.cmd setup -> publish\Riffamp-<version>-Setup.exe (self-contained x64 + ARM64; installs the right one)
 setlocal
 rem this computer's own settings (git-ignored), e.g. set DOTNET_ROOT=D:\sdk\dotnet
 if exist "%~dp0local.cmd" call "%~dp0local.cmd"
@@ -13,6 +14,7 @@ if not defined DOTNET (echo The .NET 10 SDK was not found: install it from https
 set DOTNET_CLI_TELEMETRY_OPTOUT=1
 set DOTNET_NOLOGO=1
 pushd "%~dp0"
+if /i "%1"=="setup" goto :setup
 if /i "%1"=="sc" (
   "%DOTNET%" publish src\Riffamp -c Release -r win-x64 --self-contained -p:AssemblyName=Riffamp -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish\sc || exit /b 1
   goto :eof
@@ -22,3 +24,17 @@ if exist publish\fd rmdir /s /q publish\fd
 "%DOTNET%" publish src\Launcher -c Release -o publish\fd || exit /b 1
 rem the SDK that built it has the runtime too: the starter on this computer uses it instead of downloading a copy
 for %%f in ("%DOTNET%") do > publish\fd\dotnet.path echo %%~dpf
+goto :eof
+
+:setup
+rem every platform the player runs on: x64 and ARM64 (x86 is left out: the decoders and yt-dlp are 64-bit only)
+if exist publish\setup rmdir /s /q publish\setup
+for %%r in (win-x64 win-arm64) do (
+  "%DOTNET%" publish src\Riffamp -c Release -r %%r --self-contained -p:AssemblyName=Riffamp -o publish\setup\sc-%%r || exit /b 1
+)
+rem the uninstaller is the setup without a payload; then the setup with both builds and the uninstaller inside
+"%DOTNET%" build src\Setup -c Release --no-incremental -o publish\setup\uninstall || exit /b 1
+copy /y publish\setup\uninstall\Riffamp-Setup.exe publish\setup\Uninstall.exe >nul || exit /b 1
+"%DOTNET%" build src\Setup -c Release --no-incremental -p:Payload="%CD%\publish\setup" -o publish\setup\installer || exit /b 1
+for /f "tokens=3 delims=<>" %%v in ('findstr /c:"<Version>" src\Setup\Setup.csproj') do copy /y publish\setup\installer\Riffamp-Setup.exe "publish\Riffamp-%%v-Setup.exe" >nul || exit /b 1
+dir /b publish\Riffamp-*-Setup.exe

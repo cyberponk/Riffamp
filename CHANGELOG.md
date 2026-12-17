@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.9.0 - 2026-12-17 - Add installer for x64 and ARM64
+
+### Added
+- Installer: `Riffamp-<version>-Setup.exe` (built with `build.cmd setup`) holds self-contained builds for Windows x64 and Windows ARM64 and installs the one that suits the computer. Per-user install in %LOCALAPPDATA%\Programs\Riffamp, no administrator rights, .NET included; Start menu shortcut, optional desktop shortcut, entry in Windows' installed apps. Installing over a running Riffamp asks it to save and close first. Silent switches /S and /D=folder.
+- Uninstaller (Uninstall.exe in the install folder): removes the program, its shortcuts, its Explorer menus and its uninstall entry; settings, library and YouTube sign-in are kept unless the box to delete them is ticked. `Uninstall.exe /S` removes it silently.
+- `Riffamp --unregister`: removes the Explorer menus when they point at that copy (used by the uninstaller).
+- README: screenshot, install section and a table of platforms.
+
+### Changed
+- ARM64 is built but not yet tested on an ARM computer; there Monkey's Audio (.ape) does not play (its library is x64 only). x86 is not built (the decoders and yt-dlp are 64-bit only).
+
 ## v0.8.0 - 2026-12-17 - Window raising and SDK lookup
 
 ### Changed
