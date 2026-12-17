@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.6.0 - 2026-12-17 - Move docked window by title bar
+
+### Changed
+- Docked, the main window's title bar (or anywhere with EasyMove) still moves the window: it moves the library with the main window inside
+
 ## v0.5.0 - 2026-12-17 - Docking polish
 
 ### Changed

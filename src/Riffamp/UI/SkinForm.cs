@@ -14,6 +14,7 @@ public abstract class SkinForm : Form
     protected readonly App App;
     Bitmap? _buffer, _mid;
     bool _moving, _sizing;
+    SkinForm? _moveTarget;   // the window being moved: this one, or the library this one is docked in
     double _zoom;   // 0 = follow the app's scale
 
     public int LW { get; private set; }   // size in skin pixels
@@ -396,15 +397,17 @@ public abstract class SkinForm : Form
 
     protected void BeginMove()
     {
-        if (!TopLevel) return;   // (inside the library: it stays there until undocked)
+        // inside the library (docked): its title bar moves the library, with it inside
+        _moveTarget = TopLevel ? this : TopLevelControl as SkinForm;
+        if (_moveTarget == null) return;
         _moving = true;
-        App.Windows.BeginDrag(this);
+        App.Windows.BeginDrag(_moveTarget);
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        if (_moving) App.Windows.DragTo(this);
+        if (_moving && _moveTarget != null) App.Windows.DragTo(_moveTarget);
     }
 
     protected override void OnMouseUp(MouseEventArgs e)
