@@ -5,6 +5,8 @@ The lightweight successor to Soranix: the same player, equalizer and playlist wi
 bundled browser engine. Called Newamp in v0.0.1 and Rinamp before that (its data folder, YouTube
 sign-in and Explorer menus move to the new name by themselves).
 
+![Riffamp: the main window docked in the library, with the equalizer and Now Playing](docs/screenshot.png)
+
 Before publishing, read [docs/legal-review.md](docs/legal-review.md): the app icon and the built-in
 skins are Winamp's own art and must be replaced.
 
