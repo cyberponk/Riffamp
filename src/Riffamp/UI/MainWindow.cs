@@ -319,7 +319,7 @@ public sealed class MainWindow : SkinForm
             case H.Shuffle: App.ToggleShuffle(); break;
             case H.Repeat: App.ToggleRepeat(); break;
             case H.Eq: App.ToggleEq(); break;
-            case H.Pl: App.ToggleLibrary(); break;
+            case H.Pl: App.LibWin.BeginInvoke(App.ToggleLibrary); break;   // (after the click: docked, this window is taken out of the library)
             case H.About: App.ShowAbout(); break;
         }
     }

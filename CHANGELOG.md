@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.7.0 - 2026-12-17 - Main window on top, PL redocks
+
+### Changed
+- The main window always stays above Riffamp's other windows (library, equalizer, Now Playing, video); while docked, the library (with the main window in it) does. The other windows no longer belong to the main window: minimizing it hides them and restoring shows them again, as before
+- PL while docked: the library hides and the main window comes out of it; PL again shows the library with the main window docked again (remembered across restarts)
+- Debug: RIFFAMP_TEST_DOCK=pl presses PL twice
+
+### Fixed
+- The splitter's arrows stayed as the mouse cursor over the docked main window
+
 ## v0.6.0 - 2026-12-17 - Move docked window by title bar
 
 ### Changed

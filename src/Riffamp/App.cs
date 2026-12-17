@@ -98,10 +98,9 @@ public sealed class App : IDisposable
         Windows.Register(LibWin);
         Windows.Register(NpWin);
         Windows.Register(VideoWin);
-        EqWin.Owner = Main;
-        LibWin.Owner = Main;
-        NpWin.Owner = Main;
-        VideoWin.Owner = Main;
+        // (no owners: an owned window always stays above its owner, and the main window is to be on top;
+        // KeepMainOnTop does it instead)
+        foreach (var w in OwnedByMain) w.Activated += (_, _) => BeginKeepMainOnTop();
         if (S.MainZoom > 0) Main.SetZoom(S.MainZoom);
         if (S.EqZoom > 0) EqWin.SetZoom(S.EqZoom);
         PlaceWindows();
@@ -122,6 +121,14 @@ public sealed class App : IDisposable
             if (S.VideoVisible) { PlaceVideo(); VideoWin.Show(); }
             ApplySettings();
             if (S.MainDocked && LibWin.Visible) DockMain(); else S.MainDocked = false;
+            if (Environment.GetEnvironmentVariable("RIFFAMP_TEST_DOCK") == "pl")
+            {
+                // debug: the PL button twice, 3 s apart (the library hides, then shows docked again)
+                var t = new Timer { Interval = 3000 };
+                int n = 0;
+                t.Tick += (_, _) => { LibWin.BeginInvoke(ToggleLibrary); if (++n == 2) t.Dispose(); };
+                t.Start();
+            }
             if (Environment.GetEnvironmentVariable("RIFFAMP_TEST_DOCK") == "cycle")
             {
                 // debug: docks or undocks every 3 s, three times (to check both ways)
@@ -140,14 +147,8 @@ public sealed class App : IDisposable
             if (S.LibScanOnStart && S.LibraryFolders.Count > 0) RescanLibrary();
             LibWin.YtStartup();
         };
-        Main.Resize += (_, _) =>
-        {
-            if (Main.WindowState == FormWindowState.Minimized && S.TaskbarMode == 1) HideToTray();
-        };
-        LibWin.Resize += (_, _) =>
-        {
-            if (MainDocked && LibWin.WindowState == FormWindowState.Minimized && S.TaskbarMode == 1) HideToTray();
-        };
+        Main.Resize += (_, _) => OnTopWindowResize(Main);
+        LibWin.Resize += (_, _) => OnTopWindowResize(LibWin);
         LibWin.Activated += (_, _) => { if (MainDocked) Main.Invalidate(); };
         LibWin.Deactivate += (_, _) => { if (MainDocked) Main.Invalidate(); };
         Windows.DragStarted += OnWindowDragStarted;
@@ -664,8 +665,14 @@ public sealed class App : IDisposable
 
     public void ToggleLibrary()
     {
+        bool wasDocked = MainDocked;
         if (LibWin.Visible && MainDocked) UndockMain();   // (the main window must not go with it)
-        if (LibWin.Visible) LibWin.Hide(); else LibWin.Show();
+        if (LibWin.Visible) { LibWin.Hide(); S.DockOnLibShow = wasDocked; }
+        else
+        {
+            LibWin.Show();
+            if (S.DockOnLibShow) { S.DockOnLibShow = false; DockMain(); }   // (docked when it was hidden: docked again)
+        }
         S.LibVisible = LibWin.Visible;
         Main.Invalidate();
     }
@@ -828,11 +835,53 @@ public sealed class App : IDisposable
 
     SkinForm[] OwnedByMain => new SkinForm[] { EqWin, LibWin, NpWin, VideoWin };
 
-    // the main window dragged: above the others (they belong to it, so they would stay on top of it)
+    static class Z
+    {
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
+        public const uint NoSize = 0x1, NoMove = 0x2, NoActivate = 0x10;
+    }
+
+    bool _keepQueued;
+    void BeginKeepMainOnTop()
+    {
+        if (_keepQueued || !Main.IsHandleCreated) return;
+        _keepQueued = true;
+        Main.BeginInvoke(() => { _keepQueued = false; KeepMainOnTop(); });
+    }
+
+    /// <summary>The main window (the library while it is docked in it) above Riffamp's other windows, without taking the focus.</summary>
+    void KeepMainOnTop()
+    {
+        var top = TopWindow;
+        if (!top.Visible || top.WindowState == FormWindowState.Minimized) return;
+        Z.SetWindowPos(top.Handle, IntPtr.Zero, 0, 0, 0, 0, Z.NoMove | Z.NoSize | Z.NoActivate);
+    }
+
+    List<SkinForm>? _hiddenByMinimize;
+
+    // the windows used to go and come back with the main window as its owned windows: now done here
+    void OnTopWindowResize(Form f)
+    {
+        if (f != TopWindow) return;
+        if (f.WindowState == FormWindowState.Minimized)
+        {
+            if (S.TaskbarMode == 1) { HideToTray(); return; }
+            _hiddenByMinimize ??= OwnedByMain.Where(w => w != f && w.Visible && w.TopLevel).ToList();
+            foreach (var w in _hiddenByMinimize) w.Hide();
+        }
+        else if (_hiddenByMinimize != null)
+        {
+            foreach (var w in _hiddenByMinimize) w.Show();
+            _hiddenByMinimize = null;
+            BeginKeepMainOnTop();
+        }
+    }
+
+    // the main window dragged: above the others
     void OnWindowDragStarted(SkinForm f)
     {
         if (f != Main || MainDocked) return;
-        foreach (var w in OwnedByMain) w.Owner = null;
         Main.BringToFront();
     }
 
@@ -855,7 +904,7 @@ public sealed class App : IDisposable
         _hint?.Hide();
         if (Main.Opacity != 1.0) Main.Opacity = 1.0;
         if (dock) DockMain();
-        else if (!MainDocked) foreach (var w in OwnedByMain) w.Owner = Main;
+        else BeginKeepMainOnTop();
     }
 
     public void DockMain()
@@ -866,12 +915,10 @@ public sealed class App : IDisposable
         RecordLayout();   // (where it was, to go back there)
         MainDocked = true;
         // the library becomes the window the others belong to and the one on the taskbar
-        foreach (var w in new SkinForm[] { EqWin, NpWin, VideoWin }) w.Owner = null;
-        LibWin.Owner = null;
         Main.ShowInTaskbar = false;
+        Main.Cursor = Cursors.Default;   // (its own: else it shows the library's, the splitter's arrows)
         Main.TopLevel = false;
         LibWin.Controls.Add(Main);
-        foreach (var w in new SkinForm[] { EqWin, NpWin, VideoWin }) w.Owner = LibWin;
         ApplyTaskbar();
         Main.Show();
         Main.BringToFront();
@@ -908,16 +955,15 @@ public sealed class App : IDisposable
             at = new Point(lib.Left, Math.Max(wa.Top, lib.Top - Main.Height));
         }
         Main.Location = at;
-        foreach (var w in new SkinForm[] { EqWin, NpWin, VideoWin, LibWin }) w.Owner = null;
         LibWin.ShowInTaskbar = false;
         ApplyTaskbar();
         Main.Show();
-        foreach (var w in new SkinForm[] { EqWin, LibWin, NpWin, VideoWin }) w.Owner = Main;
         SetTopMost(S.OnTop);
         LibWin.Relayout();
         // the windows that were open stay open and in sight
         foreach (var w in shown) { if (!w.Visible) w.Show(); w.BringToFront(); }
         Main.Activate();
+        KeepMainOnTop();
         SaveLayout();
     }
 
