@@ -571,8 +571,7 @@ public sealed class LibraryWindow : SkinForm
     void YtSignOut()
     {
         var who = YtAccount.Name.Length > 0 ? $" ({YtAccount.Name})" : "";
-        if (MessageBox.Show(this, $"Sign out of YouTube Music{who}?\n\nRiffamp forgets this Google sign-in; you can sign in again from the library.",
-                "Sign out", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+        if (!SkinMessage.Ask(App, this, "Sign out", $"Sign out of YouTube Music{who}?\n\nRiffamp forgets this Google sign-in; you can sign in again from the library.", "Sign out")) return;
         YtAccount.SignOut();
         App.S.YtForget = true;
         App.S.YtPlaylists.Clear();
@@ -836,8 +835,7 @@ public sealed class LibraryWindow : SkinForm
     /// then reads the subscriptions again to be sure it is gone.</summary>
     void YtUnfollowArtist(string id, string name)
     {
-        if (MessageBox.Show(this, $"Remove {name} from your favorite artists?\n\nThis unsubscribes from them on YouTube Music.", "Riffamp",
-                MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+        if (!SkinMessage.Ask(App, this, "Favorite artists", $"Remove {name} from your favorite artists?\n\nThis unsubscribes from them on YouTube Music.", "Remove")) return;
         var before = App.S.YtArtists.ToList();
         App.S.YtArtists.RemoveAll(x => x.StartsWith(id + "\t"));   // (off the list now; back if it fails)
         _yt.Remove(new ViewKey(ViewKind.YtAllArtists));
@@ -855,10 +853,12 @@ public sealed class LibraryWindow : SkinForm
             {
                 if (task.IsFaulted)
                 {
-                    var why = task.Exception!.GetBaseException().Message;
-                    App.LogError($"unsubscribe {id} ({name}): {why}");
+                    var ex = task.Exception!.GetBaseException();
+                    App.LogError($"unsubscribe {id} ({name}): {ex.Message}");
                     App.S.YtArtists = before;
-                    Flash("Could not remove the artist: " + why);
+                    Flash(ex is NotSubscribedException
+                        ? $"{name} is not a subscription: YouTube Music lists them for songs in your library"
+                        : "Could not remove the artist: " + ex.Message);
                 }
                 else if (task.Result.Any(a => a.id == id))
                 {
@@ -1084,7 +1084,7 @@ public sealed class LibraryWindow : SkinForm
         bool liked = key.Kind == ViewKind.YtLiked;
         var where = liked ? "Liked music" : $"the playlist \"{_view?.Title}\"";
         var what = tracks.Count == 1 ? $"\"{tracks[0].Artist} - {tracks[0].Title}\"" : $"{tracks.Count:N0} songs";
-        if (MessageBox.Show(this, $"Remove {what} from {where} on YouTube Music?", "Riffamp", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+        if (!SkinMessage.Ask(App, this, "YouTube Music", $"Remove {what} from {where} on YouTube Music?", "Remove")) return;
         var paths = tracks.Select(t => t.Path).ToList();
         Flash("Removing...");
         Task task = liked ? YtMusic.Like(paths, false, CancellationToken.None) : YtMusic.RemoveFromPlaylist(key.Arg, paths, CancellationToken.None);
@@ -1328,6 +1328,29 @@ public sealed class LibraryWindow : SkinForm
         _sideTop = Math.Clamp(_sideTop, 0, Math.Max(0, _side.Count - SideVisible));
     }
 
+    string? _followedPath;   // the song playing when the list last followed it
+
+    /// <summary>
+    /// A new song plays: when the list on show is the one it plays from (it has this song and the one
+    /// before), it scrolls to the song.
+    /// </summary>
+    public void FollowPlaying()
+    {
+        var path = App.Pl.CurrentItem?.Path;
+        var before = _followedPath;
+        _followedPath = path;
+        if (path == null || path == before || !Visible || _view?.Songs is not { Count: > 0 } songs) return;
+        int RowOf(string p, bool current) => _key.Kind == ViewKind.Queue
+            ? (current ? Enumerable.Range(0, songs.Count).FirstOrDefault(i => Orig(i) == App.Pl.Current, -1) : songs.FindIndex(t => string.Equals(t.Path, p, StringComparison.OrdinalIgnoreCase)))
+            : songs.FindIndex(t => string.Equals(t.Path, p, StringComparison.OrdinalIgnoreCase));
+        int row = RowOf(path, true);
+        if (row < 0 || before != null && RowOf(before, false) < 0) return;
+        if (row >= _top && row < _top + VisibleRows) { Invalidate(); return; }
+        _top = row - Math.Min(2, VisibleRows / 4);   // (a couple of rows above it stay in sight)
+        ClampScroll();
+        Invalidate();
+    }
+
     void EnsureVisible(int i)
     {
         if (i < _top) _top = i;
@@ -1437,7 +1460,7 @@ public sealed class LibraryWindow : SkinForm
     }
 
     /// <summary>Soranix's rule: the skin's button text, unless it can't be read on the header colour.</summary>
-    static Color ButtonText(GenColors c)
+    internal static Color ButtonText(GenColors c)
     {
         if (Contrast(c.ButtonText, c.HeadBg) >= 3) return c.ButtonText;
         foreach (var t in new[] { c.HeadText, Color.White, Color.Black })
@@ -1445,7 +1468,7 @@ public sealed class LibraryWindow : SkinForm
         return c.HeadText;
     }
 
-    static double Contrast(Color a, Color b)
+    internal static double Contrast(Color a, Color b)
     {
         static double Lum(Color c)
         {
@@ -1456,7 +1479,7 @@ public sealed class LibraryWindow : SkinForm
         return (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05);
     }
 
-    static Color Lighter(Color c, double f) =>
+    internal static Color Lighter(Color c, double f) =>
         Color.FromArgb(Math.Min(255, (int)(c.R * f) + 8), Math.Min(255, (int)(c.G * f) + 8), Math.Min(255, (int)(c.B * f) + 8));
 
     (int y, int h) Thumb(Rectangle r, int top, int visible, int count)
@@ -2401,7 +2424,7 @@ public sealed class LibraryWindow : SkinForm
             }));
             m.Items.Add(Mi("Delete...", () =>
             {
-                if (MessageBox.Show(this, $"Delete the playlist \"{name}\"? Its songs stay in the library.", "Riffamp", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) == DialogResult.OK)
+                if (SkinMessage.Ask(App, this, "Playlist", $"Delete the playlist \"{name}\"? Its songs stay in the library.", "Delete"))
                     MyPlaylists.Delete(name);
             }));
         }

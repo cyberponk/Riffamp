@@ -134,6 +134,15 @@ static class Program
                 log.WriteLine($"video in {sw.ElapsedMilliseconds} ms: {v[..Math.Min(60, v.Length)]}...");
                 return;
             }
+            if (words.StartsWith("artist:"))
+            {
+                // read only: the artist page's subscribe button, signed in
+                Core.YouTube.YtAccount.Load();
+                var (sub, unsub, raw) = Core.YouTube.YtMusic.SubscribeState(words[7..], default).GetAwaiter().GetResult();
+                log.WriteLine($"signed in: {Core.YouTube.YtAccount.SignedIn}; subscribed: {sub?.ToString() ?? "?"}; unsubscribe request: {(unsub == null ? "none" : System.Text.Json.JsonSerializer.Serialize(unsub))}");
+                log.WriteLine(raw.Length > 3000 ? raw[..3000] : raw);
+                return;
+            }
             if (words == "discover")
             {
                 var d = Core.YouTube.YtMusic.Discover(default).GetAwaiter().GetResult();

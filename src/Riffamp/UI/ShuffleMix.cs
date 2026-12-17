@@ -64,8 +64,12 @@ static class ShuffleMix
         }
 
         bool have = Songs(app).Count > 0;
-        m.Items.Add(new ToolStripMenuItem(have && s.ShufRemember ? "Open shuffle mix" : "Make a shuffle mix", null, (_, _) => Open(app)) { Font = new Font(m.Font, FontStyle.Bold) });
-        m.Items.Add(new ToolStripMenuItem("New shuffle", null, (_, _) => PlayChecked(app)) { Enabled = !_busy });
+        // (a click on Shuffle mix does the bold one: open the remembered mix, else make a new one)
+        bool canOpen = have && s.ShufRemember;
+        if (canOpen) m.Items.Add(new ToolStripMenuItem("Open shuffle mix", null, (_, _) => Open(app)) { Font = new Font(m.Font, FontStyle.Bold) });
+        var fresh = new ToolStripMenuItem("New shuffle", null, (_, _) => PlayChecked(app)) { Enabled = !_busy };
+        if (!canOpen) fresh.Font = new Font(m.Font, FontStyle.Bold);
+        m.Items.Add(fresh);
         m.Items.Add(new ToolStripMenuItem("Play", null, (_, _) => app.PlayTracks(Songs(app), 0)) { Enabled = have && !_busy });
         m.Items.Add(Tick("Remember last shuffle", () => s.ShufRemember, () => { s.ShufRemember = !s.ShufRemember; if (s.ShufRemember) SaveMix(); }));
         m.Items.Add(new ToolStripSeparator());
@@ -109,7 +113,7 @@ static class ShuffleMix
         if (dirs.Count > 0) KeepOpen(dirMenu.DropDown, () => true);
         m.Items.Add(dirMenu);
         m.Items.Add(new ToolStripSeparator());
-        m.Items.Add(Tick("Fewer switches (a few songs in a row from each)", () => s.ShufRuns, () => s.ShufRuns = !s.ShufRuns));
+        m.Items.Add(Tick("Fewer switches (3 to 6 songs in a row from one list)", () => s.ShufRuns, () => s.ShufRuns = !s.ShufRuns));
 
         m.Closed += (_, _) => { app.Main.BeginInvoke(m.Dispose); app.SaveLayout(); };
         m.Show(screen);

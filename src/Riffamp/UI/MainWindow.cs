@@ -221,6 +221,7 @@ public sealed class MainWindow : SkinForm
     {
         _marqueeOffset = 0;
         Invalidate();
+        App.LibWin?.FollowPlaying();   // (the library's list scrolls to it when it plays from there)
     }
 
     // ---------------------------------------------------------------- mouse

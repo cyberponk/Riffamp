@@ -345,23 +345,48 @@ public static class YtMusic
             }
     }
 
+    /// <summary>
+    /// The artist page's subscribe button: whether you are subscribed, and the exact request its
+    /// "Unsubscribe" sends (null when the page has none). Also the button's JSON, for checking.
+    /// </summary>
+    public static async Task<(bool? subscribed, Dictionary<string, object>? unsubscribe, string raw)> SubscribeState(string channelId, CancellationToken ct)
+    {
+        var (sub, _, unsub, raw) = await ButtonOf(channelId, ct);
+        return (sub, unsub, raw);
+    }
+
+    // (an artist's music page and the channel you subscribe to can have different ids: the button knows the channel's)
+    static async Task<(bool? subscribed, Dictionary<string, object>? subscribe, Dictionary<string, object>? unsubscribe, string raw)> ButtonOf(string channelId, CancellationToken ct)
+    {
+        using var doc = await Post("browse", new Dictionary<string, object> { ["browseId"] = channelId }, ct);
+        var btn = Walk(doc.RootElement, "subscribeButtonRenderer").FirstOrDefault();
+        if (btn.ValueKind != JsonValueKind.Object) return (null, null, null, "");
+        bool? subscribed = btn.TryGetProperty("subscribed", out var b) && b.ValueKind is JsonValueKind.True or JsonValueKind.False ? b.GetBoolean() : null;
+        Dictionary<string, object>? Body(string name)
+        {
+            var ep = Walk(btn, name).FirstOrDefault();
+            if (ep.ValueKind != JsonValueKind.Object || !ep.TryGetProperty("channelIds", out var ids)) return null;
+            var body = new Dictionary<string, object> { ["channelIds"] = ids.EnumerateArray().Select(x => x.GetString() ?? "").ToArray() };
+            if (ep.TryGetProperty("params", out var pa) && pa.GetString() is { Length: > 0 } ps) body["params"] = ps;
+            return body;
+        }
+        return (subscribed, Body("subscribeEndpoint"), Body("unsubscribeEndpoint"), btn.GetRawText());
+    }
+
     /// <summary>Subscribes to an artist (their channel) on YouTube Music, or ends it.</summary>
     public static async Task Subscribe(string channelId, bool subscribe, CancellationToken ct)
     {
-        JsonDocument doc;
+        var body = new Dictionary<string, object> { ["channelIds"] = new[] { channelId } };
+        // the way the artist's page does it: its button knows the request (and the channel's own id)
         try
         {
-            doc = await Post(subscribe ? "subscription/subscribe" : "subscription/unsubscribe",
-                new Dictionary<string, object> { ["channelIds"] = new[] { channelId } }, ct);
+            var (now, sub, unsub, _) = await ButtonOf(channelId, ct);
+            Diag?.Invoke($"{(subscribe ? "subscribe" : "unsubscribe")} {channelId}: the artist page says subscribed={now?.ToString() ?? "?"}, request {((subscribe ? sub : unsub) != null ? "found" : "not found")}");
+            if (!subscribe && now == false) throw new NotSubscribedException();
+            if ((subscribe ? sub : unsub) is { } found) body = found;
         }
-        catch (HttpRequestException e) when (!subscribe && e.StatusCode == System.Net.HttpStatusCode.BadRequest)
-        {
-            // refused: again the way YouTube's website ends a subscription (with its "params")
-            Diag?.Invoke($"unsubscribe {channelId}: {e.Message}; trying again with the website's params");
-            doc = await Post("subscription/unsubscribe",
-                new Dictionary<string, object> { ["channelIds"] = new[] { channelId }, ["params"] = "CgIIAhgA" }, ct);
-        }
-        using var _doc = doc;
+        catch (Exception e) when (e is not NotSubscribedException && !ct.IsCancellationRequested) { Diag?.Invoke("artist page: " + e.Message); }
+        using var doc = await Post(subscribe ? "subscription/subscribe" : "subscription/unsubscribe", body, ct);
         CheckStatus(doc);
         // the answer says how the subscribe button now stands: it must be the way we asked
         var states = Walk(doc.RootElement, "updateSubscribeButtonAction")
@@ -907,3 +932,6 @@ public static class YtMusic
         catch { }
     }
 }
+
+/// <summary>Unsubscribing from an artist you are not subscribed to (YouTube Music lists them for your songs).</summary>
+public sealed class NotSubscribedException() : InvalidOperationException("you are not subscribed to this artist on YouTube Music");

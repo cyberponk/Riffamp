@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.3.0 - 2026-12-17 - Skinned popups, list follows song
+
+### Added
+- The library's song list follows the music: when the next song starts and the list on show is the one it plays from, the list scrolls to it
+- Riffamp's own message box, in the skin's window frame (title bar, the library's colours and buttons; Enter = first button, Esc = Cancel). Used for removing a favorite artist, signing out, removing YouTube Music songs, deleting a playlist, skin and file errors, and About
+
+### Changed
+- Shuffle mix menu: "Open shuffle mix" shows only when there is a remembered mix to open; otherwise "New shuffle" is the bold item (what a click does). "Fewer switches" now says what it does (3 to 6 songs in a row from one list)
+
+### Fixed
+- "Remove from favorites" kept failing (YouTube: "Error unsubscribing, try again"): an artist's music page and the channel you are subscribed to can have different ids (Galinha Pintadinha: UCzbro… vs UCBAb_…). Subscribing and unsubscribing now send exactly what the artist page's own button sends, and an artist that isn't really a subscription is reported as such
+
 ## v0.2.0 - 2026-12-17 - Retry refused unsubscribe
 
 ### Fixed

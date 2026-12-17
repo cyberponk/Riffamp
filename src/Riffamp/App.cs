@@ -929,7 +929,7 @@ public sealed class App : IDisposable
         }
         catch (Exception ex)
         {
-            MessageBox.Show(Main, $"This skin can't be loaded:\n{ex.Message}", "Riffamp", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            UI.SkinMessage.Tell(this, Main, "Skin", $"This skin can't be loaded:\n{ex.Message}");
         }
     }
 
@@ -998,7 +998,7 @@ public sealed class App : IDisposable
             using var d = new SaveFileDialog { Title = "Save playlist", Filter = "Playlist (UTF-8)|*.m3u8|Playlist|*.m3u", DefaultExt = "m3u8" };
             if (d.ShowDialog(Main) != DialogResult.OK) return;
             try { M3u.Save(d.FileName, Pl.Items); }
-            catch (Exception ex) { MessageBox.Show(Main, ex.Message, "Riffamp", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+            catch (Exception ex) { UI.SkinMessage.Tell(this, Main, "Riffamp", ex.Message); }
         });
     }
 
@@ -1188,7 +1188,7 @@ public sealed class App : IDisposable
         using var d = new SaveFileDialog { Title = "Save playlist", Filter = "Playlist (UTF-8)|*.m3u8|Playlist|*.m3u", DefaultExt = "m3u8" };
         if (d.ShowDialog(LibWin) != DialogResult.OK) return;
         try { M3u.Save(d.FileName, Pl.Items); }
-        catch (Exception ex) { MessageBox.Show(LibWin, ex.Message, "Riffamp", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        catch (Exception ex) { UI.SkinMessage.Tell(this, LibWin, "Riffamp", ex.Message); }
     }
 
     public void AddLibraryFolderDialog(IWin32Window? owner = null)
@@ -1418,11 +1418,10 @@ public sealed class App : IDisposable
     }
 
     public void ShowAbout() =>
-        MessageBox.Show(Main,
+        UI.SkinMessage.Tell(this, Main, "About Riffamp",
             $"Riffamp {Version}\nA lightweight music player for classic skins.\n\n" +
             "Audio: NAudio (MIT), NVorbis (MIT). Tags: TagLib# (LGPL).\n" +
-            "Built-in skins: Classic, by Ted Steen and fdeox (MIT).",
-            "About Riffamp", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            "Built-in skins: Classic, by Ted Steen and fdeox (MIT).");
 
     // ---------------------------------------------------------------- saving
 
@@ -1491,6 +1490,8 @@ public sealed class App : IDisposable
         Save(Main, "main.png");
         Save(EqWin, "eq.png");
         Save(LibWin, "library.png");
+        using (var box = UI.SkinMessage.Snap(this, "Favorite artists", "Remove Galinha Pintadinha from your favorite artists?\n\nThis unsubscribes from them on YouTube Music.", "Remove", "Cancel"))
+            box.Save(Path.Combine(dir, "message.png"), System.Drawing.Imaging.ImageFormat.Png);
         if (Environment.GetEnvironmentVariable("RIFFAMP_RENDER_YT") is { Length: > 0 } ytq)
         {
             if (ytq.StartsWith("radio:"))
