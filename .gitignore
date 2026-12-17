@@ -5,3 +5,4 @@ publish/
 .vs/
 samples/
 /Releases/
+/local.cmd

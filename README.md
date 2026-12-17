@@ -113,7 +113,9 @@ Backspace back · F5 rescan.
 
 ## Build and run
 
-The .NET 10 SDK lives in `Y:\tools\DOTNET-10-SDK` (not on PATH).
+Needs the [.NET 10 SDK](https://dotnet.microsoft.com/download). `build.cmd` uses `DOTNET_ROOT` when set,
+else `dotnet` on the PATH, else the default folder (`%ProgramFiles%\dotnet`). For an SDK kept elsewhere, put
+`set DOTNET_ROOT=<its folder>` in a `local.cmd` next to `build.cmd` (git ignores it).
 
 ```
 run.cmd          rem closes the running Riffamp, rebuilds if the code changed, starts the new version

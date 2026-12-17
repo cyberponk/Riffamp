@@ -5,7 +5,6 @@ if ($Build) { $Rest = @($Rest | Select-Object -Skip 1) }
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $root 'publish\fd\Riffamp.exe'
-$env:DOTNET_ROOT = 'Y:\tools\DOTNET-10-SDK'
 
 # Is the build older than the code? (any file in src, bin/obj left out)
 $stale = -not (Test-Path $exe)

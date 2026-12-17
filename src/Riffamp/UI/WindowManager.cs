@@ -32,7 +32,8 @@ public sealed class WindowManager
         _startCursor = Cursor.Position;
         _startLoc = f.Location;
         _group.Clear();
-        if (f == _main)
+        // the main window brings the windows snapped to it; docked in the library, the library does
+        if (f == _main || _main is { TopLevel: false } && _main.Parent == f)
             foreach (var w in Docked(f)) _group.Add((w, w.Location));
     }
 

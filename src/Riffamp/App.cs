@@ -100,7 +100,8 @@ public sealed class App : IDisposable
         Windows.Register(VideoWin);
         // (no owners: an owned window always stays above its owner, and the main window is to be on top;
         // KeepMainOnTop does it instead)
-        foreach (var w in OwnedByMain) w.Activated += (_, _) => BeginKeepMainOnTop();
+        foreach (var w in OwnedByMain) { var ww = w; w.Activated += (_, _) => BeginKeepMainOnTop(ww); }
+        Main.Activated += (_, _) => BeginKeepMainOnTop(Main);
         if (S.MainZoom > 0) Main.SetZoom(S.MainZoom);
         if (S.EqZoom > 0) EqWin.SetZoom(S.EqZoom);
         PlaceWindows();
@@ -656,21 +657,54 @@ public sealed class App : IDisposable
 
     // ---------------------------------------------------------------- windows
 
+    /// <summary>
+    /// A window's button: a window open but behind another program's comes to the front (instead of
+    /// closing); else it opens or closes. True when it was only brought to the front.
+    /// </summary>
+    bool RaisedInstead(SkinForm w)
+    {
+        if (!w.Visible || !Obscured(w)) return false;
+        if (w.WindowState == FormWindowState.Minimized) w.WindowState = FormWindowState.Normal;
+        Z.SetWindowPos(w.Handle, IntPtr.Zero, 0, 0, 0, 0, Z.NoMove | Z.NoSize);
+        KeepMainOnTop(w);
+        return true;
+    }
+
+    /// <summary>Covered by another program's window at its middle.</summary>
+    static bool Obscured(Form w)
+    {
+        var c = w.PointToScreen(new Point(w.ClientSize.Width / 2, w.ClientSize.Height / 2));
+        var h = Z.WindowFromPoint(c);
+        if (h == IntPtr.Zero) return false;
+        Z.GetWindowThreadProcessId(h, out uint pid);
+        return pid != (uint)Environment.ProcessId;
+    }
+
+    /// <summary>Shown or brought back: in front, under the main window.</summary>
+    void Raise(SkinForm w)
+    {
+        Z.SetWindowPos(w.Handle, IntPtr.Zero, 0, 0, 0, 0, Z.NoMove | Z.NoSize | Z.NoActivate);
+        KeepMainOnTop(w);
+    }
+
     public void ToggleEq()
     {
-        if (EqWin.Visible) EqWin.Hide(); else EqWin.Show();
+        if (RaisedInstead(EqWin)) return;
+        if (EqWin.Visible) EqWin.Hide(); else { EqWin.Show(); Raise(EqWin); }
         S.EqVisible = EqWin.Visible;
         Main.Invalidate();
     }
 
     public void ToggleLibrary()
     {
+        if (!MainDocked && RaisedInstead(LibWin)) return;
         bool wasDocked = MainDocked;
-        if (LibWin.Visible && MainDocked) UndockMain();   // (the main window must not go with it)
+        if (LibWin.Visible && MainDocked) UndockMain(keepPlace: true);   // (the main window must not go with it: it stays where it is)
         if (LibWin.Visible) { LibWin.Hide(); S.DockOnLibShow = wasDocked; }
         else
         {
             LibWin.Show();
+            Raise(LibWin);
             if (S.DockOnLibShow) { S.DockOnLibShow = false; DockMain(); }   // (docked when it was hidden: docked again)
         }
         S.LibVisible = LibWin.Visible;
@@ -690,11 +724,13 @@ public sealed class App : IDisposable
 
     public void ToggleNowPlaying()
     {
+        if (RaisedInstead(NpWin)) return;
         if (NpWin.Visible) NpWin.Hide();
         else
         {
             if (S.NpX == int.MinValue) PlaceNowPlaying();
             NpWin.Show();
+            Raise(NpWin);
         }
         S.NpVisible = NpWin.Visible;
         SaveLayout();
@@ -713,11 +749,13 @@ public sealed class App : IDisposable
 
     public void ToggleVideo()
     {
+        if (RaisedInstead(VideoWin)) return;
         if (VideoWin.Visible) VideoWin.Hide();
         else
         {
             PlaceVideo();
             VideoWin.Show();
+            Raise(VideoWin);
             if (Core.YouTube.YtMusic.IdOf(Pl.CurrentItem?.Path) == null) ShowNote("THE VIDEO SHOWS FOR YOUTUBE MUSIC SONGS", 3000);
         }
         S.VideoVisible = VideoWin.Visible;
@@ -840,22 +878,31 @@ public sealed class App : IDisposable
         [System.Runtime.InteropServices.DllImport("user32.dll")]
         public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
         public const uint NoSize = 0x1, NoMove = 0x2, NoActivate = 0x10;
+        [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Point p);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint cmd);
     }
 
     bool _keepQueued;
-    void BeginKeepMainOnTop()
+    void BeginKeepMainOnTop(Form? active = null)
     {
         if (_keepQueued || !Main.IsHandleCreated) return;
         _keepQueued = true;
-        Main.BeginInvoke(() => { _keepQueued = false; KeepMainOnTop(); });
+        Main.BeginInvoke(() => { _keepQueued = false; KeepMainOnTop(active ?? Form.ActiveForm); });
     }
 
-    /// <summary>The main window (the library while it is docked in it) above Riffamp's other windows, without taking the focus.</summary>
-    void KeepMainOnTop()
+    /// <summary>
+    /// Riffamp's windows come forward together (as owned windows did), the main window (the library
+    /// while it is docked in it) on top and <paramref name="active"/> just under it; none takes the focus.
+    /// </summary>
+    void KeepMainOnTop(Form? active = null)
     {
         var top = TopWindow;
         if (!top.Visible || top.WindowState == FormWindowState.Minimized) return;
-        Z.SetWindowPos(top.Handle, IntPtr.Zero, 0, 0, 0, 0, Z.NoMove | Z.NoSize | Z.NoActivate);
+        var order = OwnedByMain.Where(w => w != top && w != active && w.Visible && w.TopLevel).Cast<Form>().ToList();
+        if (active != null && active != top && active.Visible && active.TopLevel) order.Add(active);
+        order.Add(top);
+        foreach (var w in order) Z.SetWindowPos(w.Handle, IntPtr.Zero, 0, 0, 0, 0, Z.NoMove | Z.NoSize | Z.NoActivate);
     }
 
     List<SkinForm>? _hiddenByMinimize;
@@ -938,10 +985,14 @@ public sealed class App : IDisposable
         Main.Invalidate();
     }
 
-    public void UndockMain()
+    public void UndockMain() => UndockMain(keepPlace: false);
+
+    /// <summary><paramref name="keepPlace"/>: it stays where it is on the screen (PL hides the library under it).</summary>
+    public void UndockMain(bool keepPlace)
     {
         if (!MainDocked) return;
         var lib = LibWin.Bounds;
+        var here = LibWin.PointToScreen(Main.Location);
         var shown = new SkinForm[] { EqWin, LibWin, NpWin, VideoWin }.Where(w => w.Visible).ToList();
         LibWin.Controls.Remove(Main);
         MainDocked = false;
@@ -954,7 +1005,7 @@ public sealed class App : IDisposable
             var wa = Screen.FromRectangle(lib).WorkingArea;
             at = new Point(lib.Left, Math.Max(wa.Top, lib.Top - Main.Height));
         }
-        Main.Location = at;
+        Main.Location = keepPlace && OnScreen(here) ? here : at;
         LibWin.ShowInTaskbar = false;
         ApplyTaskbar();
         Main.Show();

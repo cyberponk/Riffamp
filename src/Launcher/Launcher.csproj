@@ -11,7 +11,7 @@
     <RootNamespace>RiffampLauncher</RootNamespace>
     <LangVersion>latest</LangVersion>
     <Product>Riffamp</Product>
-    <Version>0.7.0</Version>
+    <Version>0.8.0</Version>
     <ApplicationIcon>..\Riffamp\Riffamp.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <DebugType>none</DebugType>

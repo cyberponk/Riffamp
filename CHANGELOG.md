@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.8.0 - 2026-12-17 - Window raising and SDK lookup
+
+### Changed
+- Building no longer needs a fixed SDK folder: build.cmd finds the .NET 10 SDK through DOTNET_ROOT, then the PATH, then the default install folder (%ProgramFiles%\dotnet). A machine-specific SDK folder can be set in a git-ignored local.cmd (see README).
+- PL with the main window docked: the main window now stays where it was on the screen while the library is hidden (it redocks when the library comes back).
+- Riffamp's windows come forward together when any of them is activated, the main window on top.
+
+### Fixed
+- EQ, PL, Now Playing and Video buttons: a window that is open but hidden behind another program now comes to the front instead of staying behind (or being closed); a newly opened window shows in front.
+- Moving the main window while it is docked in the library now also moves the windows snapped to the group (Now Playing, Equalizer).
+
 ## v0.7.0 - 2026-12-17 - Main window on top, PL redocks
 
 ### Changed
