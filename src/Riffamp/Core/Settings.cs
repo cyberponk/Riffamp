@@ -134,6 +134,7 @@ public sealed class Settings
 
     // ---- Preferences: General
     public int TaskbarMode { get; set; }          // 0 taskbar, 1 tray only, 2 taskbar and tray
+    public bool TaskbarScrollTitle { get; set; }  // the song's name scrolls on the taskbar button
     public bool AllowMultiple { get; set; }
     public bool SnapWindows { get; set; } = true;
     public int SnapDistance { get; set; } = 10;
@@ -169,6 +170,11 @@ public sealed class Settings
     public bool LibScanOnStart { get; set; } = true;
     public bool LibWatch { get; set; } = true;
 
+    // ---- Cache (YouTube Music songs, decoded songs)
+    public string CacheFolder { get; set; } = "";                 // "" = Cache in the data folder
+    public int CacheMaxMb { get; set; } = Cache.DefaultMaxMb;
+    public List<string> CacheMoveFrom { get; set; } = new();      // old cache folders still being moved
+
     // ---- Hotkeys
     public bool MediaKeys { get; set; } = true;
     public bool GlobalHotkeys { get; set; }
@@ -184,7 +190,7 @@ public sealed class Settings
                 var s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(AppPaths.SettingsFile), Json) ?? new();
                 if (s.Bands is not { Length: 10 }) s.Bands = new float[10];
                 s.LibraryFolders ??= new();
-                s.LibColumns ??= new(); s.LibSort ??= new(); s.LibFolded ??= new(); s.LibExpanded ??= new(); s.ShufPlOff ??= new(); s.ShufDirOff ??= new();
+                s.LibColumns ??= new(); s.LibSort ??= new(); s.LibFolded ??= new(); s.LibExpanded ??= new(); s.ShufPlOff ??= new(); s.ShufDirOff ??= new(); s.CacheMoveFrom ??= new();
                 return s;
             }
         }

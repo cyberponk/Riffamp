@@ -54,6 +54,7 @@ public sealed class App : IDisposable
         AppPaths.Ensure();
         if (!forRender) UI.FileTypes.ReplaceOldName(Playlist.AudioExtensions);
         S = Settings.Load();
+        if (!forRender) Core.Cache.Init(S);
         _baseSkin = Skin.LoadDefault();
         Skin = _baseSkin;
         if (S.Skin != null && (File.Exists(S.Skin) || Directory.Exists(S.Skin)))
@@ -87,7 +88,7 @@ public sealed class App : IDisposable
         EqWin = new EqWindow(this);
         Core.YouTube.YtAccount.Load();
         Core.Radio.RadioBrowser.Remember(S.RadioFavs);
-        Core.YouTube.YtMusic.ArtistsDump = Path.Combine(AppPaths.DataDir, "Cache", "yt-artists-page.json");
+        Core.YouTube.YtMusic.ArtistsDump = () => Core.Cache.ArtistsPageFile;
         Core.YouTube.YtMusic.Diag = m => LogError("youtube: " + m);   // (pages of subscribed artists: for problems seen only signed in)
         LibWin = new LibraryWindow(this);
         NpWin = new NowPlayingWindow(this);
@@ -256,9 +257,35 @@ public sealed class App : IDisposable
         if (_tags.TakeDirty()) { LibWin.Invalidate(); Main.Invalidate(); }
         if (_fadeStop && Engine.FadeDone) { _fadeStop = false; StopNow(); }
         bool playing = Engine.State == PlayState.Playing;
+        UpdateWindowTitles();
         // fast while the analyzer moves, slow (title scroll, pause blink) otherwise
         int want = playing || moving ? 33 : 200;
         if (_timer!.Interval != want) _timer.Interval = want;
+    }
+
+    // ---------------------------------------------------------------- taskbar title
+
+    string? _taskTitle;
+    long _taskTitleSince;
+
+    /// <summary>
+    /// The taskbar button (the main window's, or the library's with the main window docked in it) shows
+    /// "Artist - Title" while a song is playing or paused; scrolled when Preferences → General asks for it.
+    /// </summary>
+    void UpdateWindowTitles()
+    {
+        var song = Engine.State != PlayState.Stopped && Pl.CurrentItem is { } it ? it.Display : null;
+        if (song != _taskTitle) { _taskTitle = song; _taskTitleSince = Environment.TickCount64; }
+        var title = song;
+        if (song != null && S.TaskbarScrollTitle)
+        {
+            var loop = song + "  ***  ";
+            int at = (int)((Environment.TickCount64 - _taskTitleSince) / 250 % loop.Length);
+            title = loop[at..] + loop[..at];
+        }
+        SetText(Main, MainDocked ? "Riffamp" : title ?? "Riffamp");
+        SetText(LibWin, MainDocked ? title ?? "Riffamp Library" : "Riffamp Library");
+        static void SetText(Form f, string t) { if (f.Text != t) f.Text = t; }
     }
 
     // ---------------------------------------------------------------- playback
@@ -1609,6 +1636,7 @@ public sealed class App : IDisposable
             Item("Triple", () => SetScale(3), S.Scale == 3 && S.MainZoom == 0));
         m.Items.Add(Sub("Options",
             Item("Preferences...", () => ShowPreferences(), keys: "Ctrl+P"),
+            Item("Cache folder and size...", () => ShowPreferences("Cache")),
             SkinsMenu(),
             new ToolStripSeparator(),
             Item("Time elapsed", () => { if (S.TimeRemaining) ToggleTimeDisplay(); }, !S.TimeRemaining, "Ctrl+T toggles"),
@@ -1770,7 +1798,7 @@ public sealed class App : IDisposable
         {
             prefs.Show();
             Application.DoEvents();
-            foreach (var page in new[] { "General", "Playback", "Titles", "Visualization", "Library", "File types", "Global hotkeys", "Skins" })
+            foreach (var page in new[] { "General", "Playback", "Titles", "Visualization", "Library", "Cache", "File types", "Global hotkeys", "Skins" })
             {
                 prefs.SelectPage(page);
                 Application.DoEvents();

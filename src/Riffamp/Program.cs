@@ -7,6 +7,12 @@ static class Program
     [STAThread]
     static int Main(string[] args)
     {
+        // Numbers and dates look and parse the same whatever the Windows region (all threads).
+        // InvariantGlobalization would do this too, but it crashes WinForms when the keyboard language changes.
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.CurrentUICulture = inv;
+        System.Globalization.CultureInfo.DefaultThreadCurrentCulture = System.Globalization.CultureInfo.DefaultThreadCurrentUICulture = inv;
+
         // The uninstaller: takes Riffamp out of Explorer's menus (Riffamp --unregister; only when they point at this copy)
         if (args.Length == 1 && args[0] == "--unregister")
         {
@@ -34,6 +40,13 @@ static class Program
         if (args.Length >= 2 && args[0] == "--test-filetypes")
         {
             TestFileTypes(args[1]);
+            return 0;
+        }
+
+        // Debug helper: cache moves and size limit in a scratch data folder (RIFFAMP_DATA) (Riffamp --test-cache <log> <other folder>)
+        if (args.Length >= 3 && args[0] == "--test-cache")
+        {
+            DecoderTest.TestCache(args[1], args[2]);
             return 0;
         }
 
@@ -271,6 +284,11 @@ static class Program
         var none = Core.ReplayGain.Read(song);
         Check("RG untagged file uses the default", Math.Abs(none.Factor(1, -6, 0, true) - 0.501f) < 0.01f, $"track={none.Track}");
 
+        // what WinForms does on WM_INPUTLANGCHANGE: look up the keyboard language by number (0x0416 = pt-BR)
+        string lang; try { lang = System.Globalization.CultureInfo.GetCultureInfo(0x0416).Name; } catch (Exception ex) { lang = ex.GetType().Name; }
+        Check("keyboard language can change", lang == "pt-BR", lang);
+        Check("numbers do not follow the Windows region", 1.5.ToString() == "1.5" && Task.Run(() => 1.5.ToString()).Result == "1.5");
+
         var devs = Core.Audio.AudioEngine.Devices();
         Check("output devices listed", devs.Count >= 1, string.Join(" | ", devs.Select(d => $"{d.id}:{d.name}")));
 
@@ -468,4 +486,82 @@ static class DecoderTest
         }
         catch (Exception ex) { w.WriteLine("ERROR " + ex); }
     }
+
+    public static void TestCache(string logFile, string other)
+    {
+        using var log = new StreamWriter(logFile) { AutoFlush = true };
+        void Ok(bool c, string what) => log.WriteLine((c ? "ok   " : "FAIL ") + what);
+        var s = new Core.Settings { CacheMaxMb = 10000 };
+        Core.Cache.Init(s);
+        var home = Core.Cache.Dir;
+        log.WriteLine("default " + home);
+        Directory.CreateDirectory(Path.Combine(home, "YouTube"));
+        Directory.CreateDirectory(Path.Combine(home, "Decoded"));
+        var t0 = DateTime.UtcNow.AddHours(-10);
+        for (int i = 0; i < 5; i++)
+        {
+            var f = Path.Combine(home, "YouTube", $"song{i}.aac");
+            File.WriteAllBytes(f, new byte[30 << 20]);
+            File.SetLastAccessTimeUtc(f, t0.AddMinutes(i));
+        }
+        File.WriteAllBytes(Path.Combine(home, "Decoded", "abc.wav"), new byte[15 << 20]);
+        File.WriteAllBytes(Path.Combine(home, "YouTube", "x.aac.part"), new byte[10]);
+        File.WriteAllText(Path.Combine(home, "yt-artists-page.json"), "{}");
+        File.WriteAllText(Path.Combine(home, "notes.txt"), "not ours");
+        var (b, n) = Core.Cache.Usage();
+        Ok(n == 6, $"usage {n} files {b >> 20} MB");
+
+        // a song in use: copied, its original stays until the next start
+        var held = new FileStream(Path.Combine(home, "YouTube", "song4.aac"), FileMode.Open, FileAccess.Read, FileShare.Read);
+        var msgs = new List<string>();
+        var why = Core.Cache.MoveTo(s, other, new SyncProgress(msgs.Add));
+        Ok(why == null, "move accepted " + why);
+        Ok(Core.Cache.Dir == Path.GetFullPath(other).TrimEnd('\\'), "dir now " + Core.Cache.Dir);
+        Ok(Core.Cache.File("YouTube", "song0.aac").Length > 0, "lookup during move " + Core.Cache.File("YouTube", "song0.aac"));
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while ((Core.Cache.Moving || msgs.Count == 0 || msgs[^1].StartsWith("Moving")) && sw.ElapsedMilliseconds < 60000) Thread.Sleep(50);
+        log.WriteLine("last message: " + msgs.LastOrDefault());
+        Ok(s.CacheFolder == Core.Cache.Dir, "setting " + s.CacheFolder);
+        Ok(s.CacheMoveFrom.Count == 1, "old folder pending (song in use): " + string.Join(";", s.CacheMoveFrom));
+        Ok(File.Exists(Path.Combine(other, "YouTube", "song4.aac")) && File.Exists(Path.Combine(home, "YouTube", "song4.aac")), "song in use copied, original kept");
+        Ok(Enumerable.Range(0, 4).All(i => File.Exists(Path.Combine(other, "YouTube", $"song{i}.aac")) && !File.Exists(Path.Combine(home, "YouTube", $"song{i}.aac"))), "others moved");
+        Ok(File.Exists(Path.Combine(other, "Decoded", "abc.wav")), "decoded moved");
+        Ok(File.Exists(Path.Combine(other, "yt-artists-page.json")), "artists page moved");
+        Ok(File.Exists(Path.Combine(home, "notes.txt")), "other files left alone");
+        Ok(!File.Exists(Path.Combine(home, "YouTube", "x.aac.part")), "unfinished download removed");
+        var a0 = File.GetLastAccessTimeUtc(Path.Combine(other, "YouTube", "song0.aac"));
+        Ok(Math.Abs((a0 - t0).TotalSeconds) < 5, "last played time kept " + a0.ToString("o"));
+        log.WriteLine($"   song4: new {File.Exists(Path.Combine(other, "YouTube", "song4.aac"))} old {File.Exists(Path.Combine(home, "YouTube", "song4.aac"))}; new folder: " + string.Join(",", Directory.GetFiles(Path.Combine(other, "YouTube")).Select(Path.GetFileName)));
+        held.Dispose();
+
+        // the next start finishes it
+        msgs.Clear();
+        Core.Cache.Init(s);
+        sw.Restart();
+        while ((Core.Cache.Moving || s.CacheMoveFrom.Count > 0) && sw.ElapsedMilliseconds < 30000) Thread.Sleep(50);
+        Ok(s.CacheMoveFrom.Count == 0 && !File.Exists(Path.Combine(home, "YouTube", "song4.aac")), "finished at the next start");
+        Ok(Directory.Exists(home) && !Directory.Exists(Path.Combine(home, "YouTube")), "old folder emptied, kept for notes.txt");
+
+        // refusals
+        Ok(Core.Cache.MoveTo(s, Path.Combine(other, "YouTube"), null) != null, "inside the cache refused");
+
+        // size limit: 100 MB keeps the 3 most recent (song4, song3, song2 = 90 MB) and the newest decoded? (oldest go)
+        File.SetLastAccessTimeUtc(Path.Combine(other, "Decoded", "abc.wav"), t0.AddMinutes(-5));
+        foreach (var f in Directory.GetFiles(Path.Combine(other, "YouTube"))) log.WriteLine($"   {Path.GetFileName(f)} {File.GetLastAccessTimeUtc(f):o}");
+        Core.Cache.MaxBytes = 100L << 20;
+        Core.Cache.Trim();
+        var left = Directory.GetFiles(Path.Combine(other, "YouTube")).Select(Path.GetFileName).OrderBy(x => x).ToList();
+        Ok(string.Join(",", left) == "song2.aac,song3.aac,song4.aac" && !File.Exists(Path.Combine(other, "Decoded", "abc.wav")), "trimmed to " + string.Join(",", left) + $" ({Core.Cache.Usage().bytes >> 20} MB)");
+
+        // back to the default
+        msgs.Clear();
+        Ok(Core.Cache.MoveTo(s, null, new SyncProgress(msgs.Add)) == null, "back to default accepted");
+        sw.Restart();
+        while ((Core.Cache.Moving || msgs.Count == 0 || msgs[^1].StartsWith("Moving")) && sw.ElapsedMilliseconds < 60000) Thread.Sleep(50);
+        Ok(s.CacheFolder == "" && Core.Cache.IsDefault && s.CacheMoveFrom.Count == 0, "default again: " + msgs.LastOrDefault());
+        Ok(File.Exists(Path.Combine(home, "YouTube", "song3.aac")) && !Directory.Exists(other), "moved back, other folder removed");
+        Ok(Core.Cache.Clear() == 3 && Core.Cache.Usage().files == 0, "emptied");
+    }
+
+    sealed class SyncProgress(Action<string> a) : IProgress<string> { public void Report(string v) { lock (a) a(v); } }
 }

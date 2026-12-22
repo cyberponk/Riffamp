@@ -9,7 +9,7 @@
     <!-- Riffamp.exe is the starter (src\Launcher); it starts this, the player -->
     <AssemblyName>Riffamp.App</AssemblyName>
     <RootNamespace>Riffamp</RootNamespace>
-    <Version>0.10.0</Version>
+    <Version>0.11.0</Version>
     <Product>Riffamp</Product>
     <ApplicationIcon>Riffamp.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
@@ -18,7 +18,9 @@
     <!-- Keep memory and size low -->
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <ServerGarbageCollection>false</ServerGarbageCollection>
-    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- must stay off: WinForms looks up the keyboard's culture on every input language change, and
+         invariant mode throws there. Program.Main pins the invariant culture instead. -->
+    <InvariantGlobalization>false</InvariantGlobalization>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <DebugType>embedded</DebugType>

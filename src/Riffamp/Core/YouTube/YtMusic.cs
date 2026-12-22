@@ -425,7 +425,7 @@ public static class YtMusic
         for (; pages < 60; pages++)
         {
             using var doc = await Post("browse", body, ct);
-            if (pages == 0 && ArtistsDump != null && corpus.EndsWith("_artists") && !corpus.Contains("track")) try { File.WriteAllText(ArtistsDump, doc.RootElement.GetRawText()); } catch { }
+            if (pages == 0 && ArtistsDump != null && corpus.EndsWith("_artists") && !corpus.Contains("track")) try { { Directory.CreateDirectory(Path.GetDirectoryName(ArtistsDump())!); File.WriteAllText(ArtistsDump(), doc.RootElement.GetRawText()); }; } catch { }
             int before = list.Count;
             // rows (a list) or covers (a grid): each links to the artist's page
             foreach (var r in Walk(doc.RootElement, "musicResponsiveListItemRenderer").Concat(Walk(doc.RootElement, "musicTwoRowItemRenderer")))
@@ -541,7 +541,7 @@ public static class YtMusic
     }
 
     /// <summary>Where the subscribed-artists page is saved for a look (set by the app: its own data folder).</summary>
-    public static string? ArtistsDump;
+    public static Func<string>? ArtistsDump;
 
     /// <summary>The first artist a search finds (their channel id), or null.</summary>
     public static async Task<string?> FindArtist(string query, CancellationToken ct)
@@ -854,17 +854,16 @@ public static class YtMusic
         return url;
     }
 
-    public static string CacheDir => Path.Combine(AppPaths.DataDir, "Cache", "YouTube");
-    const long CacheMax = 500L << 20;
+    public static string CacheDir => Cache.Sub("YouTube");
     static readonly ConcurrentDictionary<string, Task<string>> Fetching = new();
 
     /// <summary>
     /// The song's audio as a file in Riffamp's cache (AAC in MP4, about 1 MB a minute), downloaded first
     /// if needed: YouTube's address can't be played as it streams, but a whole song downloads in well
-    /// under a second. The cache keeps the newest 500 MB.
+    /// under a second. The cache keeps the most recently played (its maximum size is set in Preferences).
     /// Saved as plain AAC (see <see cref="Fmp4"/>).
     /// </summary>
-    public static string CachedFile(string videoId) => Path.Combine(CacheDir, videoId + ".aac");
+    public static string CachedFile(string videoId) => Cache.File("YouTube", videoId + ".aac");
 
     public static Task<string> AudioFile(string videoId, CancellationToken ct)
     {
@@ -891,7 +890,7 @@ public static class YtMusic
             await File.WriteAllBytesAsync(part, aac);
             File.Move(part, file, true);
             LastWay = "yt-dlp";
-            _ = Task.Run(Prune);
+            Cache.TrimSoon();
             return file;
         }
         catch (Exception ex) { Diag?.Invoke($"audio {videoId}: yt-dlp: {ex.Message}; trying YoutubeExplode"); }
@@ -916,20 +915,8 @@ public static class YtMusic
                 await Task.Delay(300 * attempt);   // YouTube now and then refuses an address it just gave: ask again
             }
         }
-        _ = Task.Run(Prune);
+        Cache.TrimSoon();
         return file;
-    }
-
-    static void Prune()
-    {
-        try
-        {
-            var files = new DirectoryInfo(CacheDir).GetFiles("*.aac").OrderByDescending(f => f.LastAccessTimeUtc).ToList();
-            long total = 0;
-            foreach (var f in files)
-                if ((total += f.Length) > CacheMax) f.Delete();
-        }
-        catch { }
     }
 }
 

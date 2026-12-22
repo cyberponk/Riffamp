@@ -45,6 +45,7 @@ public sealed class PreferencesWindow : Form
         _pages["Titles"] = Titles;
         _pages["Visualization"] = Visualization;
         _pages["Library"] = Library;
+        _pages["Cache"] = CachePage;
         _pages["File types"] = FileTypesPage;
         _pages["Global hotkeys"] = Hotkeys;
         _pages["Skins"] = Skins;
@@ -159,6 +160,8 @@ public sealed class PreferencesWindow : Form
         Heading(f, "Window");
         Choice(f, "Show Riffamp in", new[] { "Taskbar", "Notification area (tray) only", "Taskbar and notification area" },
             S.TaskbarMode, v => S.TaskbarMode = v, 260);
+        Check(f, "Scroll the song's name on the taskbar button, to see all of a long one", S.TaskbarScrollTitle, v => S.TaskbarScrollTitle = v);
+        Note(f, "While a song plays, its taskbar button shows \"Artist - Title\".");
         Check(f, "Always on top", S.OnTop, v => S.OnTop = v);
         Choice(f, "Window size", new[] { "Automatic (from the screen)", "Normal (1×)", "Double (2×)", "Triple (3×)", "Quadruple (4×)" },
             S.Scale, v => _app.SetScale(v == 0 ? 0 : v), 260);
@@ -272,6 +275,76 @@ public sealed class PreferencesWindow : Form
             if (MessageBox.Show(this, "Forget how often every song was played?", "Riffamp", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
             _app.ResetPlayCounts();
         });
+    }
+
+    void CachePage(FlowLayoutPanel f)
+    {
+        Note(f, "Songs from YouTube Music, and the WAVs made for WavPack, Musepack and SNES music, are kept here so they " +
+                "play again at once. When the cache is full, the songs played longest ago go first.");
+
+        Heading(f, "Folder");
+        var box = new TextBox { Width = 470, ReadOnly = true, Text = Cache.Dir };
+        f.Controls.Add(box);
+        var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+        f.Controls.Add(row);
+        var status = new Label { AutoSize = true, MaximumSize = new Size(470, 0), Margin = new Padding(0, 2, 0, 6), Visible = Cache.Moving };
+        if (Cache.Moving) status.Text = "Moving the cache...";
+        Label usage = null!;
+        void Usage()
+        {
+            var (bytes, files) = Cache.Usage();
+            usage.Text = $"Using {bytes / 1048576.0:N0} MB in {files:N0} song{(files == 1 ? "" : "s")}.";
+        }
+        var progress = new Progress<string>(m =>
+        {
+            if (status.IsDisposed) return;
+            status.Text = m;
+            status.Visible = true;
+            if (!Cache.Moving) Usage();
+        });
+        void MoveTo(string? folder)
+        {
+            if (Cache.Resolve(folder).Equals(Cache.Dir, StringComparison.OrdinalIgnoreCase)) return;
+            if (Cache.MoveTo(S, folder, progress) is { } why) { SkinMessage.Tell(_app, this, "Cache", why); return; }
+            box.Text = Cache.Dir;
+            status.Text = "Moving the cache...";
+            status.Visible = true;
+        }
+        Btn(row, "Change folder...", () =>
+        {
+            using var d = new FolderBrowserDialog
+            {
+                Description = "Where Riffamp keeps its cache", UseDescriptionForTitle = true,
+                InitialDirectory = Directory.Exists(Cache.Dir) ? Cache.Dir : AppPaths.DataDir, ShowNewFolderButton = true,
+            };
+            if (d.ShowDialog(this) == DialogResult.OK) MoveTo(d.SelectedPath);
+        });
+        Btn(row, "Use the default", () => MoveTo(null));
+        Btn(row, "Open folder", () =>
+        {
+            Directory.CreateDirectory(Cache.Dir);
+            System.Diagnostics.Process.Start("explorer.exe", $"\"{Cache.Dir}\"");
+        });
+        f.Controls.Add(status);
+        Note(f, "Changing the folder moves the cache there. The default is " + Cache.DefaultDir + ".");
+
+        Heading(f, "Size");
+        Number(f, "Maximum size", 100, 1_000_000, S.CacheMaxMb, v =>
+        {
+            S.CacheMaxMb = (int)v;
+            Cache.MaxBytes = (long)S.CacheMaxMb << 20;
+            Task.Run(Cache.Trim).ContinueWith(_ => { if (!usage.IsDisposed) usage.BeginInvoke(Usage); }, TaskScheduler.Default);
+        }, "MB", step: 100);
+        usage = new Label { AutoSize = true, Margin = new Padding(0, 4, 0, 4) };
+        f.Controls.Add(usage);
+        Usage();
+        Btn(f, "Empty the cache", () =>
+        {
+            if (!SkinMessage.Ask(_app, this, "Cache", "Delete every song in the cache? They are downloaded or decoded again when played.", "Delete")) return;
+            Cache.Clear();
+            Usage();
+        });
+        Note(f, "A song that is playing stays until it is no longer in use.");
     }
 
     void FileTypesPage(FlowLayoutPanel f)

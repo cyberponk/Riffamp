@@ -38,7 +38,7 @@ Works now:
 - YouTube Music without a browser: "Search YouTube Music" in the library finds songs (with album, artist,
   length and album cover); play, enqueue or add them to My playlists like local songs; YouTube /
   YouTube Music links open too (Ctrl+L or on the command line). Each song's audio is fetched in under
-  a second into a 500 MB cache (`Cache\YouTube`), and the next one is fetched while one plays; lyrics
+  a second into a cache (1500 MB by default; folder and size in Preferences > Cache), and the next one is fetched while one plays; lyrics
   come from LRCLIB as for local songs
 - YouTube Music in the library: Discover new music (YouTube Music's home page: picked for you when
   signed in, popular mixes otherwise); Sign in to YouTube Music (Google's own page in a WebView2 window

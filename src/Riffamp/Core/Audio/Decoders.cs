@@ -10,13 +10,12 @@ namespace Riffamp.Core.Audio;
 /// The formats Windows can't play, with the small official decoders in Riffamp's Decoders folder
 /// (see Decoders\README.txt): Monkey's Audio (.ape) is read directly through its DLL; WavPack (.wv),
 /// Musepack (.mpc) and SNES music (.spc) are decoded once into a WAV in the cache
-/// (<c>Cache\Decoded</c>, at most <see cref="CacheCap"/>, the least recently played go first).
+/// (<c>Decoded</c> in Riffamp's <see cref="Cache"/>, which keeps it under its maximum size).
 /// </summary>
 public static class Decoders
 {
-    const long CacheCap = 1L << 30;
     public static string Dir => Path.Combine(AppContext.BaseDirectory, "Decoders");
-    static string CacheDir => Path.Combine(AppPaths.DataDir, "Cache", "Decoded");
+    static string CacheDir => Cache.Sub("Decoded");
 
     public static bool IsApe(string path) => Path.GetExtension(path).Equals(".ape", StringComparison.OrdinalIgnoreCase);
 
@@ -32,7 +31,7 @@ public static class Decoders
         var fi = new FileInfo(path);
         if (!fi.Exists) throw new FileNotFoundException("The file is not there anymore", path);
         var key = Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes($"{path.ToLowerInvariant()}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}")))[..20];
-        var wav = Path.Combine(CacheDir, key + ".wav");
+        var wav = Cache.File("Decoded", key + ".wav");
         if (File.Exists(wav)) { try { File.SetLastAccessTimeUtc(wav, DateTime.UtcNow); } catch { } return Task.FromResult(wav); }
         lock (Busy)
         {
@@ -47,7 +46,7 @@ public static class Decoders
     static string Decode(string path, string wav)
     {
         Directory.CreateDirectory(CacheDir);
-        Prune();
+        Cache.TrimSoon();
         var part = wav[..^4] + ".part.wav";
         string? temp = null;
         try
@@ -94,21 +93,6 @@ public static class Decoders
             var msg = err.Result.Trim().Split('\n').LastOrDefault(l => l.Trim().Length > 0)?.Trim();
             throw new InvalidDataException($"{exe} could not decode it" + (msg is { Length: > 0 } ? ": " + msg : $" (code {p.ExitCode})"));
         }
-    }
-
-    static void Prune()
-    {
-        try
-        {
-            var files = new DirectoryInfo(CacheDir).GetFiles("*.wav").OrderByDescending(f => f.LastAccessTimeUtc).ToList();
-            long total = 0;
-            foreach (var f in files)
-            {
-                total += f.Length;
-                if (total > CacheCap) try { f.Delete(); } catch { }
-            }
-        }
-        catch { }
     }
 }
 

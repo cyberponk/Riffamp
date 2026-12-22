@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.11.0 - 2026-12-22 - Add cache settings, fix language crash
+
+### Added
+- Preferences > Cache (also Options > Cache folder and size...): choose the folder and maximum size of the cache for YouTube Music songs and decoded WavPack, Musepack and SNES songs, see how much it uses, open it or empty it. Changing the folder moves the cache there in the background; a song in use is finished at the next start.
+- The taskbar button shows "Artist - Title" while a song plays or is paused; Preferences > General can make it scroll, to see all of a long one.
+- Debug: `Riffamp --test-cache <log> <other folder>`; two language checks in `--selftest`.
+
+### Changed
+- One size limit for the whole cache, 1500 MB by default (before: 500 MB for YouTube Music and 1 GB for decoded songs). The songs played longest ago still go first.
+- Library names with accented letters now sort next to their plain letters.
+
+### Fixed
+- Crash ("Only the invariant culture is supported in globalization-invariant mode") when the keyboard language was switched while Riffamp was open. `InvariantGlobalization` is now off; numbers and dates still look the same on every Windows region.
+
 ## v0.10.0 - 2026-12-17 - Add portable version
 
 ### Added
